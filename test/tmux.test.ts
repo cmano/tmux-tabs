@@ -142,6 +142,46 @@ test('window lists are read correctly without a UTF-8 locale', async () => {
   }
 });
 
+test('newWindow can leave tmux free to rename the window', async () => {
+  const id = await tmux.newWindow('work', 'shell', undefined, true);
+  assert.equal((await tmux.run(['show-options', '-w', '-v', '-t', id, 'automatic-rename'])).trim(), 'on');
+  await tmux.killWindow(id);
+});
+
+test('scrolling up does not change a window name, and its folder is listed', async () => {
+  const id = await tmux.newWindow('work', undefined, '/');
+  await tmux.run(['set-option', '-w', '-t', id, 'automatic-rename', 'on']);
+  const now = async () => (await tmux.listWindows('work')).find((x) => x.id === id)!;
+  assert.equal((await now()).path, '/');
+  await tmux.run(['copy-mode', '-t', id]);
+  const raw = async () => (await tmux.run(['display-message', '-p', '-t', id, '#{window_name}'])).trim();
+  for (let i = 0; i < 50 && (await raw()) !== '[tmux]'; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(await raw(), '[tmux]');
+  assert.equal((await now()).name, (await now()).command);
+  await tmux.killWindow(id);
+});
+
+test('sessions gives the recorded folder and who is showing it', async () => {
+  const find = async () => (await tmux.sessions()).find((s) => s.name === 'work')!;
+  assert.deepEqual([(await find()).folder, (await find()).viewers], ['', []]);
+  await tmux.setFolder('work', '/some where/work');
+  const [w] = await tmux.listWindows('work');
+  await tmux.createView('work', 'tmuxtabs-1-1', w.id);
+  const now = await find();
+  assert.equal(now.folder, '/some where/work');
+  assert.ok(now.path.startsWith('/'));
+  assert.deepEqual(now.viewers, [], 'a view with no terminal is nobody looking');
+  assert.ok(!(await tmux.sessions()).some((s) => s.name === 'tmuxtabs-1-1'));
+  await tmux.killView('tmuxtabs-1-1');
+});
+
+test('installed says whether there is a tmux to run', async () => {
+  assert.equal(await tmux.installed(), true);
+  assert.equal(await new Tmux({ binary: '/nope/tmux' }).installed(), false);
+});
+
 test('killView on a missing session does not throw', async () => {
   await tmux.killView('no-such-view');
 });

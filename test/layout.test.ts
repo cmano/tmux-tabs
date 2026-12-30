@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, codexState, uniqueLabel, windowName } from '../src/layout';
+import { fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, codexState, uniqueLabel, windowName, prune, stateOf, count, describe, typedName, sessionFor } from '../src/layout';
 
 const w = (id: string, name: string): WindowRef => ({ id, name });
 
@@ -147,4 +147,75 @@ test('codexState reads Codex progress from its terminal title', () => {
   assert.equal(codexState('Fix the bug | myproject', 'working'), 'done');
   assert.equal(codexState('Fix the bug | myproject', 'done'), 'done');
   assert.equal(codexState('myproject', ''), '');
+});
+
+test('prune drops a pane with nothing to show and says where the others went', () => {
+  const root = { orientation: 0, groups: [{ size: 0.5 }, { size: 0.2 }, { size: 0.3 }] };
+  assert.deepEqual(prune(root, [true, false, true]), {
+    root: { orientation: 0, groups: [{ size: 0.5 }, { size: 0.3 }] },
+    columns: [1, undefined, 2],
+  });
+  assert.deepEqual(prune(root, [true, true, true]), { root, columns: [1, 2, 3] });
+  assert.deepEqual(prune(root, [false, false, false]).columns, [undefined, undefined, undefined]);
+  assert.equal(leaves(prune(root, [false, false, false]).root).length, 1);
+});
+
+test('prune keeps rows as rows when only one side of a split is left', () => {
+  // A pane on the left, two rows on the right. Without the left one, the rows are the whole layout.
+  const root = { orientation: 0, groups: [{ size: 0.5 }, { size: 0.5, groups: [{ size: 0.7 }, { size: 0.3 }] }] };
+  const rows = prune(root, [false, true, true]);
+  assert.deepEqual(rows.root, { orientation: 1, size: 0.5, groups: [{ size: 0.7 }, { size: 0.3 }] });
+  assert.deepEqual(rows.columns, [undefined, 1, 2]);
+  // Without one of the rows, the other fills its column.
+  assert.deepEqual(prune(root, [true, true, false]).root, { orientation: 0, groups: [{ size: 0.5 }, { size: 0.5 }] });
+  // Two columns inside the bottom row, with the top row gone, sit beside the first pane.
+  const deep = { orientation: 0, groups: [{ size: 0.5 }, { size: 0.5, groups: [{ size: 0.5 }, { size: 0.5, groups: [{ size: 0.5 }, { size: 0.5 }] }] }] };
+  assert.deepEqual(prune(deep, [true, false, true, true]).root, { orientation: 0, groups: [{ size: 0.5 }, { size: 0.25 }, { size: 0.25 }] });
+});
+
+test('stateOf reads any tool, and nothing from a plain shell', () => {
+  const at = (command: string, state = '', title = '', panes = 1) => stateOf({ command, state, title, panes });
+  assert.equal(at('opencode', 'waiting'), 'waiting');
+  assert.equal(at('codex', '', '[ ! ] Action Required | fix'), 'waiting');
+  assert.equal(at('zsh', 'working'), '');
+  assert.equal(at('zsh', 'working', '', 2), 'working');
+});
+
+test('describe tells windows of the same name apart, and count has a real plural', () => {
+  assert.equal(describe({ name: 'zsh', title: '', index: 3, path: '/Users/me/my-project' }, '/Users/me'), 'zsh \u00b7 3 \u00b7 ~/my-project');
+  assert.equal(describe({ name: 'zsh', title: '', index: 0, path: '/Users/me2' }, '/Users/me'), 'zsh \u00b7 0 \u00b7 /Users/me2');
+  assert.deepEqual([count(1, 'window'), count(2, 'window')], ['1 window', '2 windows']);
+});
+
+test('typedName picks out only a name that someone typed', () => {
+  const given = new Set(['zsh\u2063', 'zsh\u2063\u200b']);
+  assert.equal(typedName('build', given, 'tmux'), 'build');
+  assert.equal(typedName(' zsh 2\u2063', given, 'tmux'), 'zsh 2');
+  assert.equal(typedName('zsh\u2063\u200b', given, 'tmux'), undefined);
+  assert.equal(typedName('tmux', given, 'tmux'), undefined); // the box was emptied
+  assert.equal(typedName('', given, 'tmux'), undefined);
+});
+
+test('sessionFor finds a folder its own session, and never another folder of the same name', () => {
+  const at = (name: string, folder: string, path = folder) => ({ name, folder, path });
+  const find = (folder: string, ...running: ReturnType<typeof at>[]) => {
+    const { name, exists } = sessionFor(folder, running);
+    return [name, exists];
+  };
+  assert.deepEqual(find('/work/app'), ['app', false]);
+  assert.deepEqual(find('/work/my.app v2'), ['my-app-v2', false]);
+  assert.deepEqual(find('/work/app', at('app', '/work/app')), ['app', true]);
+  assert.deepEqual(find('/work/app', at('renamed', '/work/app')), ['renamed', true]);
+  // Made before folders were recorded, or by hand.
+  assert.deepEqual(find('/work/app', at('app', '', '/work/app')), ['app', true]);
+  assert.deepEqual(find('/work/app', at('app', '', '/Users/me')), ['app', true]);
+  assert.deepEqual(find('/work/app', at('app', '', '')), ['app', true]); // its folder no longer exists
+  assert.deepEqual(find('/work/app', at('other', '', '/work/app')), ['app', false]);
+  // Another folder has the name.
+  assert.deepEqual(find('/work/app', at('app', '/home/app')), ['work-app', false]);
+  assert.deepEqual(find('/work/app', at('app', '', '/home/app')), ['work-app', false]);
+  assert.deepEqual(find('/work/app', at('app', '/home/app'), at('work-app', '/work/app')), ['work-app', true]);
+  assert.deepEqual(find('/x/work/app', at('app', '/home/app'), at('work-app', '/work/app')), ['work-app-2', false]);
+  const home = sessionFor('/Users/me', [at('home', '', '/Users/me')], 'home');
+  assert.deepEqual([home.name, home.exists], ['home', true]);
 });

@@ -8,6 +8,7 @@ export interface TmuxWindow {
   panes: number;
   command: string; // what runs in the active pane, e.g. "zsh" or "claude.exe"
   title: string; // the active pane's title, set by the program running in it
+  path: string; // the folder the active pane is in
   state?: string; // what Claude said it is doing: working, waiting or done
   custom?: string; // a name the user gave the tab, which wins over automatic names
 }
@@ -19,8 +20,18 @@ export interface TmuxOptions {
   socket?: string;
 }
 
+/** A session of the user's own. */
+export interface TmuxSession {
+  name: string;
+  folder: string; // the project folder it was made for, or '' when that was not recorded
+  path: string; // the folder it was started in
+  viewers: string[]; // our views of it that a terminal is showing right now, in any VS Code window
+}
+
 /** User option set on every view session we create. */
 const VIEW_MARK = '@tmuxtabs_view';
+/** User option on a session made for a project folder: that folder. */
+const FOLDER_MARK = '@tmuxtabs_folder';
 
 const NO_SERVER =/no server running|error connecting to|no such file or directory/i;
 
@@ -68,6 +79,11 @@ export class Tmux {
     });
   }
 
+  /** Whether there is a tmux to run at all. Needs no server. */
+  installed(): Promise<boolean> {
+    return new Promise((resolve) => execFile(this.binary, ['-V'], (err) => resolve(!err)));
+  }
+
   /** -u: without a UTF-8 locale, as on some SSH hosts, tmux would print tabs and symbols as "_". */
   private args(args: string[]): string[] {
     return ['-u', ...(this.socket ? ['-L', this.socket] : []), ...args];
@@ -97,22 +113,27 @@ export class Tmux {
       '-t',
       `=${session}`, // "=": this exact name, or tmux would accept one that only starts with it
       '-F',
-      '#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{@tmuxtabs_state}\t#{@tmuxtabs_name}\t#{pane_title}',
+      '#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{@tmuxtabs_state}\t#{@tmuxtabs_name}\t#{pane_in_mode}\t#{pane_current_path}\t#{pane_title}',
     ]);
     return lines(out).map((line) => {
-      const [index, id, name, panes, command, state, custom, ...title] = line.split('\t');
-      return { index: Number(index), id, name, panes: Number(panes), command, state, custom, title: title.join(' ') };
+      const [index, id, named, panes, command, state, custom, mode, path, ...title] = line.split('\t');
+      // While you scroll up, tmux's automatic name is "[tmux]". Give the one it has otherwise.
+      const name = named === '[tmux]' && Number(mode) > 0 ? command : named;
+      return { index: Number(index), id, name, panes: Number(panes), command, state, custom, path: path ?? '', title: title.join(' ') };
     });
   }
 
-  /** Creates a window in `session` and returns its id. */
-  async newWindow(session: string, name?: string, cwd?: string): Promise<string> {
+  /** Creates a window in `session` and returns its id. `automatic`: tmux may rename it, which naming it turns off. */
+  async newWindow(session: string, name?: string, cwd?: string, automatic = false): Promise<string> {
     const args = ['new-window', '-t', `=${session}:`, '-P', '-F', '#{window_id}'];
     if (name) {
       args.push('-n', name);
     }
     if (cwd) {
       args.push('-c', cwd);
+    }
+    if (automatic) {
+      args.push(';', 'set-option', '-w', '-t', `=${session}:`, 'automatic-rename', 'on'); // the new window is the current one
     }
     return (await this.run(args)).trim();
   }
@@ -228,15 +249,31 @@ export class Tmux {
     return (await this.sessionRows()).filter((r) => !r.ours).map((r) => r.name);
   }
 
-  private async sessionRows(): Promise<{ name: string; ours: boolean; group: string }[]> {
+  /** The user's sessions, with what is known about each. */
+  async sessions(): Promise<TmuxSession[]> {
+    const rows = await this.sessionRows();
+    return rows.filter((r) => !r.ours).map(({ name, folder, path, group }) => ({
+      name,
+      folder,
+      path,
+      viewers: rows.filter((r) => r.ours && r.attached && group && r.group === group).map((r) => r.name),
+    }));
+  }
+
+  /** Records which project folder a session is for, so another folder of the same name doesn't take it. */
+  async setFolder(session: string, folder: string): Promise<void> {
+    await this.run(['set-option', '-t', `=${session}:`, FOLDER_MARK, folder]);
+  }
+
+  private async sessionRows(): Promise<{ name: string; ours: boolean; group: string; attached: boolean; folder: string; path: string }[]> {
     const out = await this.run([
       'list-sessions',
       '-F',
-      `#{session_name}\t#{${VIEW_MARK}}\t#{session_group}`,
+      `#{session_name}\t#{${VIEW_MARK}}\t#{session_group}\t#{session_attached}\t#{${FOLDER_MARK}}\t#{session_path}`,
     ]).catch(() => '');
     return lines(out).map((line) => {
-      const [name, mark, group] = line.split('\t');
-      return { name, ours: mark === '1', group: group ?? '' };
+      const [name, mark, group, attached, folder, path] = line.split('\t');
+      return { name, ours: mark === '1', group: group ?? '', attached: Number(attached) > 0, folder: folder ?? '', path: path ?? '' };
     });
   }
 

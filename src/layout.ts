@@ -104,6 +104,50 @@ export function normalize(node: LayoutNode): LayoutNode {
 }
 
 /**
+ * The layout without the leaves that `keep` turns down, so that no pane is made only to stay empty.
+ * `columns[i]` is the new place of the i-th old leaf, counting from 1 as VS Code does.
+ */
+export function prune(root: LayoutNode, keep: boolean[]): { root: LayoutNode; columns: (number | undefined)[] } {
+  let leaf = 0;
+  let column = 0;
+  const columns: (number | undefined)[] = [];
+  const walk = (node: LayoutNode): LayoutNode | undefined => {
+    if (!node.groups || node.groups.length === 0) {
+      const kept = keep[leaf++];
+      columns.push(kept ? ++column : undefined);
+      return kept ? node : undefined;
+    }
+    const groups = node.groups.flatMap((child): LayoutNode[] => {
+      const left = walk(child);
+      if (!left) {
+        return [];
+      }
+      // Rows and columns take turns going down the tree. A container left with one child, itself a
+      // container, would break that, so its grandchildren, which run this way, move up here.
+      const only = left.groups?.length === 1 ? left.groups[0] : undefined;
+      if (!only) {
+        return [left];
+      }
+      return only.groups?.length
+        ? only.groups.map((g) => ({ ...g, size: (left.size ?? 1) * (g.size ?? 1 / only.groups!.length) }))
+        : [{ ...only, size: left.size }];
+    });
+    return groups.length > 0 ? { ...node, groups } : undefined;
+  };
+  const left = walk(root);
+  if (!left) {
+    return { root: { orientation: 0, groups: [{ size: 1 }] }, columns };
+  }
+  if (!left.groups) {
+    return { root: { orientation: 0, groups: [left] }, columns };
+  }
+  const only = left.groups.length === 1 ? left.groups[0] : undefined;
+  return only?.groups?.length
+    ? { root: { ...only, orientation: left.orientation === 1 ? 0 : 1 }, columns }
+    : { root: left, columns };
+}
+
+/**
  * Finds the saved windows among the current ones, each at most once. Ids win, unless tmux has
  * restarted since: it numbers from @0 again, so an old id is then some other window's. What is
  * left is matched by name.
@@ -215,6 +259,73 @@ export function toolOf(command: string): '' | 'claude' | 'codex' | 'opencode' | 
     return 'opencode';
   }
   return /^(antigravity|agy)$/.test(command) ? 'antigravity' : '';
+}
+
+/** What a window's tool is doing: working, waiting, done or ''. For windows with no tab here too. */
+export function stateOf(w: { command: string; title: string; state?: string; panes: number }): string {
+  if (toolOf(w.command) === 'codex') {
+    return codexState(w.title, w.state ?? '');
+  }
+  return toolOf(w.command) !== '' || w.panes > 1 ? (w.state ?? '') : '';
+}
+
+/** "1 window", "2 windows". */
+export function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/** A folder with the home folder written as "~". */
+export function tildePath(folder: string, home: string): string {
+  return folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+}
+
+/** What tells a window from others of the same name: "zsh \u00b7 3 \u00b7 ~/api". */
+export function describe(w: { name: string; title: string; custom?: string; command?: string; index: number; path: string }, home: string): string {
+  return [windowName(w), w.index, tildePath(w.path, home)].filter((x) => x !== '').join(' \u00b7 ');
+}
+
+/**
+ * The name typed into VS Code's own Rename, or undefined. Every name we give a terminal is in
+ * `given`, so any other one is not ours. When the box is emptied VS Code goes back to the name of
+ * the program, tmux, which nobody typed.
+ */
+export function typedName(name: string, given: ReadonlySet<string>, program: string): string | undefined {
+  const clean = name.replace(/[\u200b\u2063]/g, '').trim();
+  return given.has(name) || clean === '' || clean === program ? undefined : clean;
+}
+
+/** A folder's name as a tmux session name, which can't have "." or ":" in it. */
+function sessionName(folder: string): string {
+  return (folder.split('/').pop() || 'root').replace(/[.:\s]+/g, '-');
+}
+
+/**
+ * The session for a project folder: one it has already, or the name for a new one. Two folders of
+ * the same name don't share. A session with no recorded folder was made by an older version, or by
+ * hand. It is taken by its name, as before, unless it was started in another folder of that name.
+ */
+export function sessionFor(
+  folder: string,
+  sessions: { name: string; folder: string; path: string }[],
+  base = sessionName(folder)
+): { name: string; exists: boolean; wanted: string } {
+  const parent = sessionName(folder.split('/').slice(0, -1).join('/'));
+  const names = [base, `${parent}-${base}`];
+  const owner = (s: { name: string; folder: string; path: string }) =>
+    s.folder || (sessionName(s.path) === s.name ? s.path : s.path === folder && s.name === base ? folder : '');
+  const own = sessions.filter((s) => owner(s) === folder && (s.folder || names.includes(s.name)));
+  const found =
+    own.find((s) => s.name === base) ??
+    own[0] ??
+    names.map((name) => sessions.find((s) => s.name === name && owner(s) === '')).find((s) => s);
+  if (found) {
+    return { name: found.name, exists: true, wanted: base };
+  }
+  const taken = new Set(sessions.map((s) => s.name));
+  for (let i = 2; taken.has(names[names.length - 1]) && names.every((n) => taken.has(n)); i++) {
+    names.push(`${parent}-${base}-${i}`);
+  }
+  return { name: names.find((n) => !taken.has(n))!, exists: false, wanted: base };
 }
 
 /** Whether a pane is back at a plain shell prompt, so nothing in it can still be working. */

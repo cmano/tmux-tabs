@@ -367,6 +367,7 @@ suite('tmuxtabs in VS Code', function () {
   const api = () => vscode.extensions.getExtension('local.tmux-tabs')!.exports;
   const panes = () => [...vscode.window.tabGroups.all].sort((a, b) => a.viewColumn - b.viewColumn).map((g) => g.tabs.map((t) => plain(t.label)));
   const state = () => JSON.stringify({
+    focused: vscode.window.state.focused,
     terminal: vscode.window.activeTerminal?.name,
     panes: vscode.window.tabGroups.all.map((g) => [g.viewColumn, g.isActive, g.tabs.map((t) => (t.isActive ? '*' : '') + plain(t.label))]),
   });
@@ -440,9 +441,15 @@ suite('tmuxtabs in VS Code', function () {
   test('tabActive follows the active editor tab', async () => {
     const ours = terminals()[0];
     // VS Code can drop a show() that comes while a file is still opening, so ask until it is in front.
+    // show() makes the pane active only through keyboard focus, which this window lacks while
+    // someone works in another one, so select the pane too.
     const bring = async () => {
       for (let i = 0; i < 5; i++) {
         ours.show(false);
+        await sleep(300);
+        const group = vscode.window.tabGroups.all.find((g) => g.tabs.some((t) => plain(t.label) === plain(ours.name)));
+        const nth = ['First', 'Second', 'Third', 'Fourth'][(group?.viewColumn ?? 1) - 1];
+        await vscode.commands.executeCommand(`workbench.action.focus${nth}EditorGroup`);
         if (await until(() => plain(vscode.window.tabGroups.activeTabGroup.activeTab?.label ?? '') === plain(ours.name), 1500)) {
           return;
         }

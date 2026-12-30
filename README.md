@@ -50,6 +50,12 @@ A VSIX install doesn't update itself. Install the new file to upgrade.
 
 After reloading or reopening VS Code, click the session again to reattach.
 
+If tmux itself restarts, start the session again under the same name. Its tabs return to their places,
+matched by window name.
+
+If the session is ended outside VS Code (`tmux kill-session`) while its tabs are open, its windows
+keep running and the session is started again, with a message. Use the trash icon to end it for good.
+
 | To | Do this |
 |---|---|
 | Detach one tab | Close it, or right-click it and choose **tmux: Detach** |
@@ -73,7 +79,8 @@ icon (Claude tabs use the Claude logo).
 The extension also makes double-clicking a tab expand its pane
 (`workbench.editor.doubleClickTabToToggleEditorGroupSizes`). Your own setting wins.
 
-Layouts are saved in `~/.tmuxtabs/` on the machine running tmux.
+Layouts are saved in `~/.tmuxtabs/` on the machine running tmux. With a session open in two VS Code
+windows, the one you are using saves its layout.
 
 ## From another computer
 
@@ -90,7 +97,7 @@ The main machine must stay awake. A sleeping or lid-closed laptop pauses your wo
 ## Badges (optional)
 
 Tabs can show `●` working, `!` waiting for you and `✓` done. Each tool reports this through its own
-hooks. From a clone of this repo, first copy the script they all use:
+hooks, and the badge goes when the tool quits. From a clone of this repo, first copy the script they all use:
 
 ```sh
 mkdir -p ~/.tmuxtabs && cp hooks/claude-state.sh ~/.tmuxtabs/

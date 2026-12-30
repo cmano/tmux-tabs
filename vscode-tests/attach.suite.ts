@@ -27,8 +27,12 @@ async function until(cond: () => boolean, ms = 8000): Promise<boolean> {
 /** Terminal names. Every terminal in the test window is one the extension created. */
 const plain = (name: string) => name.replace(/[\u200b\u2063]/g, '');
 
+/** VS Code never says that a terminal made by its own split has closed, so the API still lists it. */
+const splitCopies = new Set<vscode.Terminal>();
+const terminals = () => vscode.window.terminals.filter((t) => !splitCopies.has(t));
+
 function tabs(): string[] {
-  return vscode.window.terminals.map((t) => plain(t.name));
+  return terminals().map((t) => plain(t.name));
 }
 
 function savedHidden(): string[] {
@@ -356,5 +360,238 @@ suite('tmuxtabs in VS Code', function () {
     assert.ok(await until(() => tabs().length === before.length, 15000), JSON.stringify(tabs()));
     await sleep(3000);
     assert.deepEqual(order(), before);
+  });
+
+  // From here on, one session is used with several panes.
+  const NEW = 'vsnew';
+  const api = () => vscode.extensions.getExtension('local.tmux-tabs')!.exports;
+  const panes = () => [...vscode.window.tabGroups.all].sort((a, b) => a.viewColumn - b.viewColumn).map((g) => g.tabs.map((t) => plain(t.label)));
+  const state = () => JSON.stringify({
+    terminal: vscode.window.activeTerminal?.name,
+    panes: vscode.window.tabGroups.all.map((g) => [g.viewColumn, g.isActive, g.tabs.map((t) => (t.isActive ? '*' : '') + plain(t.label))]),
+  });
+  const count = async () => (await tmux.listWindows(NEW)).length;
+  /** Runs `work` with every kill question answered by `answer`, and returns the questions asked. */
+  async function answering(answer: string, work: () => Thenable<unknown>): Promise<string[]> {
+    const asked: string[] = [];
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const real = window.showWarningMessage;
+    window.showWarningMessage = async (text: string, options?: { modal?: boolean }, ...buttons: string[]) => {
+      if (options?.modal) {
+        asked.push(text);
+        assert.equal(buttons[0], 'Keep running', 'Enter would kill');
+        return answer;
+      }
+      return undefined;
+    };
+    try {
+      await work();
+    } finally {
+      window.showWarningMessage = real;
+    }
+    return asked;
+  }
+
+  test('new tabs open in the pane you are in, however many there are', async () => {
+    await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    await tmux.run(['new-session', '-d', '-s', NEW, '-n', 'first', '/bin/sh']);
+    await vscode.commands.executeCommand('tmuxtabs.attach', NEW);
+    assert.ok(await until(() => panes().join() === 'first'), state());
+    await vscode.commands.executeCommand('tmuxtabs.splitRight');
+    assert.ok(await until(() => panes().length === 2 && panes()[1].length === 1), JSON.stringify(panes()));
+    await sleep(1000); // VS Code locks both panes now
+    await vscode.commands.executeCommand('tmuxtabs.newWindow');
+    await vscode.commands.executeCommand('tmuxtabs.newWindow');
+    assert.ok(await until(() => panes()[1].length === 3), JSON.stringify(panes()));
+    assert.deepEqual(panes().map((p) => p.length), [1, 3]);
+    assert.equal(await count(), 4);
+  });
+
+  test('attaching to a session with no saved layout uses one pane', async () => {
+    await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    await sleep(500);
+    fs.renameSync(path.join(STATE_DIR, `${NEW}.json`), path.join(STATE_DIR, 'kept.json'));
+    await vscode.commands.executeCommand('tmuxtabs.attach', NEW);
+    assert.deepEqual(panes().map((p) => p.length), [4]);
+    await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    await sleep(500);
+    fs.renameSync(path.join(STATE_DIR, 'kept.json'), path.join(STATE_DIR, `${NEW}.json`));
+    await vscode.commands.executeCommand('tmuxtabs.attach', NEW);
+    assert.deepEqual(panes().map((p) => p.length), [1, 3]);
+  });
+
+  test("VS Code's own split gets a new tmux window, not a copy of the tab", async () => {
+    const before = await count();
+    const opened: vscode.Terminal[] = [];
+    const listener = vscode.window.onDidOpenTerminal((t) => opened.push(t));
+    await vscode.commands.executeCommand('workbench.action.splitEditor');
+    await until(() => opened.length === 2);
+    await sleep(2500);
+    listener.dispose();
+    assert.equal(opened.length, 2, 'expected the copy, then its replacement');
+    splitCopies.add(opened[0]);
+    assert.equal(await count(), before + 1);
+    assert.deepEqual(panes().map((p) => p.length), [1, 3, 1]);
+    const clients = (await tmux.run(['list-clients', '-F', '#{client_session}'])).trim().split('\n');
+    assert.equal(clients.length, before + 1, 'the copy is still attached');
+    assert.equal(new Set(clients).size, clients.length, 'two tabs show the same view');
+  });
+
+  test('tabActive follows the active editor tab', async () => {
+    const ours = terminals()[0];
+    // VS Code can drop a show() that comes while a file is still opening, so ask until it is in front.
+    const bring = async () => {
+      for (let i = 0; i < 5; i++) {
+        ours.show(false);
+        if (await until(() => plain(vscode.window.tabGroups.activeTabGroup.activeTab?.label ?? '') === plain(ours.name), 1500)) {
+          return;
+        }
+      }
+    };
+    await bring();
+    assert.ok(await until(() => api().tabActive()), state());
+    const doc = await vscode.workspace.openTextDocument({ content: 'a file' });
+    await vscode.window.showTextDocument(doc);
+    assert.ok(await until(() => !api().tabActive()), 'still on with a file in front');
+    await bring();
+    assert.ok(await until(() => api().tabActive()), state());
+    const other = vscode.window.createTerminal({ name: 'ordinary', location: vscode.TerminalLocation.Editor });
+    other.show(false);
+    assert.ok(await until(() => !api().tabActive()), 'on for an ordinary terminal');
+    other.dispose();
+    await vscode.window.showTextDocument(doc);
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    await bring();
+    assert.ok(await until(() => api().tabActive()), state());
+  });
+
+  test("a name typed in VS Code's own Rename becomes the tmux name", async () => {
+    const first = terminals().find((t) => plain(t.name) === 'first')!;
+    first.show(false);
+    await until(() => vscode.window.activeTerminal === first);
+    await sleep(500);
+    await vscode.commands.executeCommand('workbench.action.terminal.renameWithArg', { name: 'typed here' });
+    const named = async () => (await tmux.listWindows(NEW)).find((w) => w.custom === 'typed here');
+    for (let i = 0; i < 40 && !(await named()); i++) {
+      await sleep(200);
+    }
+    assert.ok(await named(), 'tmux did not take the name');
+    await sleep(5000);
+    assert.ok(tabs().includes('typed here'), JSON.stringify(tabs()));
+    assert.ok(terminals().every((t) => t.name.includes('\u2063')), 'the tab lost its mark');
+  });
+
+  test('the panel says a closed tab is still running, and which tool waits in another session', async () => {
+    const { tree } = api();
+    const rows = async (name: string) => {
+      const root = (await tree.getChildren()).find((n: { name: string }) => n.name === name);
+      return { root: tree.getTreeItem(root), items: (await tree.getChildren(root)).map((n: unknown) => tree.getTreeItem(n)) };
+    };
+    terminals().find((t) => plain(t.name) === 'typed here')!.dispose();
+    await sleep(500);
+    const row = (await rows(NEW)).items.find((i: vscode.TreeItem) => i.label === 'typed here');
+    assert.match(row.description, /^\d+ \u00b7 running, tab closed \u00b7 [~/]/);
+    await tmux.run(['new-session', '-d', '-s', 'elsewhere']);
+    await tmux.run(['split-window', '-d', '-t', '=elsewhere:']);
+    await tmux.run(['set-option', '-w', '-t', '=elsewhere:', '@tmuxtabs_state', 'waiting']);
+    assert.equal((await rows('elsewhere')).root.description, '! 1 waiting \u00b7 running, 1 window');
+    await tmux.run(['kill-session', '-t', '=elsewhere']);
+  });
+
+  test('a reload goes back to the session without covering a file, unless you detached', async () => {
+    await sleep(2500);
+    await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    await sleep(1000);
+    const { memory, reattach } = api();
+    assert.equal(memory.workspace.get('session'), undefined);
+    await reattach();
+    assert.equal(tabs().length, 0, 'came back after detaching');
+
+    const file = path.join(STATE_DIR, 'note.txt');
+    fs.writeFileSync(file, 'x');
+    await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
+    await memory.workspace.update('session', 'not running');
+    await reattach();
+    assert.equal(tabs().length, 0);
+    assert.ok(!(await tmux.listSessions()).includes('not running'), 'made a session');
+
+    await memory.workspace.update('session', NEW); // as if VS Code had stopped while attached
+    await reattach();
+    assert.equal(tabs().length, await count());
+    await sleep(500);
+    assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label, 'note.txt', `the file was covered ${state()}`);
+    assert.ok(vscode.window.activeTextEditor, 'the file lost the keyboard');
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  });
+
+  test('killing a window asks with its number and folder, and Keep running keeps it', async () => {
+    const { tree } = api();
+    const root = (await tree.getChildren()).find((n: { name: string }) => n.name === NEW);
+    const node = (await tree.getChildren(root)).pop();
+    const before = await count();
+    const asked = await answering('Keep running', () => vscode.commands.executeCommand('tmuxtabs.treeKill', node));
+    assert.match(asked[0], / \u00b7 \d+ \u00b7 [~/]/);
+    assert.equal(await count(), before);
+    await answering('Kill', () => vscode.commands.executeCommand('tmuxtabs.treeKill', node));
+    assert.equal(await count(), before - 1);
+  });
+
+  test('a session killed from the panel starts afresh, with no empty pane', async () => {
+    const { tree, memory } = api();
+    const file = path.join(STATE_DIR, `${NEW}.json`);
+    await until(() => fs.existsSync(file));
+    const root = (await tree.getChildren()).find((n: { name: string }) => n.name === NEW);
+    const asked = await answering('Kill', () => vscode.commands.executeCommand('tmuxtabs.treeKill', root));
+    assert.equal(asked.length, 1);
+    assert.ok(!fs.existsSync(file), 'the layout was kept');
+    assert.equal(memory.workspace.get('session'), undefined);
+    assert.ok(!(await tmux.listSessions()).includes(NEW));
+    await until(() => tabs().length === 0);
+    await tmux.run(['new-session', '-d', '-s', NEW, '-n', 'fresh', '/bin/sh']);
+    await vscode.commands.executeCommand('tmuxtabs.attach', NEW);
+    assert.ok(await until(() => JSON.stringify(panes()) === '[["fresh"]]'), state());
+  });
+
+  test('after tmux stops, only the panes that still have a window come back', async () => {
+    await vscode.commands.executeCommand('tmuxtabs.splitRight');
+    await sleep(3500);
+    assert.equal(panes().length, 2);
+    await tmux.run(['kill-server']);
+    assert.ok(await until(() => tabs().length === 0), JSON.stringify(tabs()));
+    await sleep(3000);
+    assert.ok(fs.existsSync(path.join(STATE_DIR, `${NEW}.json`)), 'the layout was lost');
+    await tmux.run(['new-session', '-d', '-s', NEW, '-n', 'fresh', '/bin/sh']);
+    assert.ok(await until(() => tabs().length === 1, 15000));
+    await sleep(500);
+    assert.ok(await until(() => JSON.stringify(panes()) === '[["fresh"]]'), state());
+  });
+
+  test('two folders of the same name get a session each', async () => {
+    await tmux.run(['set-option', '-g', 'default-command', '/bin/sh']);
+    const folder = fs.realpathSync(vscode.workspace.workspaceFolders![0].uri.fsPath);
+    const name = path.basename(folder);
+    const twin = path.join(fs.realpathSync(STATE_DIR), name);
+    fs.mkdirSync(twin);
+    await tmux.run(['new-session', '-d', '-s', name, '-c', twin]);
+    const other = `${path.basename(path.dirname(folder))}-${name}`;
+    for (let i = 0; i < 2; i++) {
+      await vscode.commands.executeCommand('tmuxtabs.newSession');
+      assert.deepEqual((await tmux.userSessions()).sort(), [name, NEW, other].sort());
+      assert.equal(api().memory.workspace.get('session'), other);
+      await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    }
+  });
+
+  test('a command without tmux says so instead of failing', async () => {
+    const config = vscode.workspace.getConfiguration('tmuxtabs');
+    await config.update('tmuxPath', '/nope/tmux', vscode.ConfigurationTarget.Global);
+    try {
+      const before = (await tmux.listSessions()).length;
+      await vscode.commands.executeCommand('tmuxtabs.newSession');
+      await vscode.commands.executeCommand('tmuxtabs.attach');
+      assert.equal((await tmux.listSessions()).length, before);
+    } finally {
+      await config.update('tmuxPath', undefined, vscode.ConfigurationTarget.Global);
+    }
   });
 });

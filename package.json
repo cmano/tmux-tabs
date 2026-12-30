@@ -35,7 +35,7 @@
       },
       {
         "command": "tmuxtabs.showHidden",
-        "title": "tmux Tabs: Show hidden window"
+        "title": "tmux Tabs: Reopen closed tab"
       },
       {
         "command": "tmuxtabs.killWindow",
@@ -65,11 +65,11 @@
       },
       {
         "command": "tmuxtabs.showWindow",
-        "title": "tmux: Show window"
+        "title": "tmux: Open tab"
       },
       {
         "command": "tmuxtabs.treeKill",
-        "title": "tmux: Kill",
+        "title": "tmux: Stop this window",
         "icon": "$(trash)"
       },
       {
@@ -80,6 +80,36 @@
         "command": "tmuxtabs.treeRename",
         "title": "tmux: Rename tab",
         "icon": "$(edit)"
+      },
+      {
+        "command": "tmuxtabs.treeKillSession",
+        "title": "tmux: Stop this session",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "tmuxtabs.splitRight",
+        "title": "tmux Tabs: Split right",
+        "icon": {
+          "light": "media/split-light.svg",
+          "dark": "media/split-dark.svg"
+        }
+      },
+      {
+        "command": "tmuxtabs.renameTab",
+        "title": "tmux Tabs: Rename tab"
+      },
+      {
+        "command": "tmuxtabs.newHomeSession",
+        "title": "tmux Tabs: New session in your home folder",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tmuxtabs.checkTmux",
+        "title": "tmux Tabs: Check for tmux again"
+      },
+      {
+        "command": "tmuxtabs.openTmuxSetting",
+        "title": "tmux Tabs: Open the tmux path setting"
       }
     ],
     "menus": {
@@ -87,6 +117,11 @@
         {
           "command": "tmuxtabs.newWindow",
           "when": "tmuxtabs.attached",
+          "group": "navigation"
+        },
+        {
+          "command": "tmuxtabs.splitRight",
+          "when": "tmuxtabs.attached && activeEditor == terminalEditor",
           "group": "navigation"
         }
       ],
@@ -131,33 +166,153 @@
         {
           "command": "tmuxtabs.treeRename",
           "when": "false"
+        },
+        {
+          "command": "tmuxtabs.treeKillSession",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.renameTab",
+          "when": "tmuxtabs.tabActive"
+        },
+        {
+          "command": "tmuxtabs.splitRight",
+          "when": "tmuxtabs.attached"
+        },
+        {
+          "command": "tmuxtabs.newSession",
+          "when": "workspaceFolderCount != 0"
+        },
+        {
+          "command": "tmuxtabs.newHomeSession",
+          "when": "workspaceFolderCount == 0"
+        },
+        {
+          "command": "tmuxtabs.checkTmux",
+          "when": "tmuxtabs.tmuxMissing"
+        },
+        {
+          "command": "tmuxtabs.openTmuxSetting",
+          "when": "tmuxtabs.tmuxMissing"
         }
       ],
       "view/title": [
         {
+          "command": "tmuxtabs.newWindow",
+          "when": "view == tmuxtabs.sessions && tmuxtabs.attached",
+          "group": "navigation@1"
+        },
+        {
           "command": "tmuxtabs.newSession",
-          "when": "view == tmuxtabs.sessions",
-          "group": "navigation"
+          "when": "view == tmuxtabs.sessions && workspaceFolderCount != 0",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tmuxtabs.newHomeSession",
+          "when": "view == tmuxtabs.sessions && workspaceFolderCount == 0",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
         {
           "command": "tmuxtabs.treeRename",
           "when": "view == tmuxtabs.sessions && viewItem == window",
-          "group": "inline"
+          "group": "inline@1"
+        },
+        {
+          "command": "tmuxtabs.treeKill",
+          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "group": "inline@2"
+        },
+        {
+          "command": "tmuxtabs.newWindow",
+          "when": "view == tmuxtabs.sessions && viewItem == attached",
+          "group": "inline@1"
         },
         {
           "command": "tmuxtabs.detachAll",
           "when": "view == tmuxtabs.sessions && viewItem == attached",
-          "group": "inline"
+          "group": "inline@2"
+        },
+        {
+          "command": "tmuxtabs.treeKillSession",
+          "when": "view == tmuxtabs.sessions && viewItem =~ /^(session|attached)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "tmuxtabs.showWindow",
+          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "group": "1_open@1"
+        },
+        {
+          "command": "tmuxtabs.treeRename",
+          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "group": "1_open@2"
         },
         {
           "command": "tmuxtabs.treeKill",
-          "when": "view == tmuxtabs.sessions && viewItem =~ /^(window|session|attached)$/",
-          "group": "inline"
+          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "group": "2_stop@1"
+        },
+        {
+          "command": "tmuxtabs.attach",
+          "when": "view == tmuxtabs.sessions && viewItem == session",
+          "group": "1_open@1"
+        },
+        {
+          "command": "tmuxtabs.newWindow",
+          "when": "view == tmuxtabs.sessions && viewItem == attached",
+          "group": "1_open@1"
+        },
+        {
+          "command": "tmuxtabs.detachAll",
+          "when": "view == tmuxtabs.sessions && viewItem == attached",
+          "group": "1_open@2"
+        },
+        {
+          "command": "tmuxtabs.treeKillSession",
+          "when": "view == tmuxtabs.sessions && viewItem =~ /^(session|attached)$/",
+          "group": "2_stop@1"
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "tmuxtabs.splitRight",
+        "mac": "cmd+\\",
+        "when": "tmuxtabs.tabActive && (terminalEditorFocus || !terminalFocus)"
+      },
+      {
+        "command": "tmuxtabs.splitRight",
+        "win": "ctrl+shift+5",
+        "linux": "ctrl+shift+5",
+        "when": "tmuxtabs.tabActive && (terminalEditorFocus || !terminalFocus)"
+      },
+      {
+        "command": "workbench.action.terminal.sendSequence",
+        "args": {
+          "text": "\u001b\r"
+        },
+        "key": "shift+enter",
+        "when": "tmuxtabs.tabActive && terminalEditorFocus"
+      },
+      {
+        "command": "tmuxtabs.treeRename",
+        "key": "f2",
+        "when": "focusedView == tmuxtabs.sessions && listFocus && !inputFocus"
+      },
+      {
+        "command": "tmuxtabs.treeKill",
+        "key": "delete",
+        "mac": "cmd+backspace",
+        "when": "focusedView == tmuxtabs.sessions && listFocus && !inputFocus"
+      },
+      {
+        "command": "tmuxtabs.treeKill",
+        "mac": "delete",
+        "when": "focusedView == tmuxtabs.sessions && listFocus && !inputFocus"
+      }
+    ],
     "configuration": {
       "title": "tmux Tabs",
       "properties": {
@@ -193,9 +348,25 @@
     "viewsWelcome": [
       {
         "view": "tmuxtabs.sessions",
+        "when": "!tmuxtabs.tmuxMissing && workspaceFolderCount != 0",
         "contents": "No tmux session is running.\n[New session for this folder](command:tmuxtabs.newSession)"
+      },
+      {
+        "view": "tmuxtabs.sessions",
+        "when": "!tmuxtabs.tmuxMissing && workspaceFolderCount == 0",
+        "contents": "No tmux session is running.\n[New session in your home folder](command:tmuxtabs.newHomeSession)"
+      },
+      {
+        "view": "tmuxtabs.sessions",
+        "when": "tmuxtabs.tmuxMissing",
+        "contents": "tmux isn't installed, or VS Code can't find it. On a Mac, run `brew install tmux` in a terminal.\n[Check again](command:tmuxtabs.checkTmux)\n[Open setting](command:tmuxtabs.openTmuxSetting)"
       }
-    ]
+    ],
+    "configurationDefaults": {
+      "terminal.integrated.commandsToSkipShell": [
+        "tmuxtabs.splitRight"
+      ]
+    }
   },
   "scripts": {
     "build": "tsc -p .",

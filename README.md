@@ -9,7 +9,8 @@ you close the window, reload, or go home.
 - **One tab per tmux window.** Closing a tab only detaches; the window keeps running.
 - **Panes and tabs from VS Code.** Drag a tab to another pane, or split
   with ⌘\. Double-click a tab to widen its pane, and again to even them out.
-- **A place to drop files.** Drop them on the panel and their paths are typed into the tab in front, over SSH too.
+- **A place to drop files.** Drop them on the panel and their paths are typed into the tab in front.
+  Over SSH they're copied across first (not tested yet).
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
 - **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
 - **AI tool tabs.** Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity get their own icon,
@@ -92,7 +93,8 @@ icon for a second and it opens.
 
 - The paths are typed into the tmux tab in front, without Enter, and copied so you can paste them elsewhere.
 - Over SSH, the files are first copied to the other computer, into `~/.tmuxtabs/files`. Copies are
-  deleted a week after you last used them. Folders can't be copied.
+  deleted a week after you last used them. Folders can't be copied. This part hasn't been tested over a
+  real SSH connection yet.
 - With no SSH, the file is used where it is. Only temporary ones, like a screenshot's thumbnail, are copied.
 - Recent files are listed below. Click one to type its path again, or use its copy button.
 
@@ -138,6 +140,9 @@ tmux keeps running on your main machine, and you connect to it with VS Code's Re
 2. On the other computer, install the **Remote - SSH** extension and connect.
 3. Install tmux Tabs in that remote window, so it runs next to tmux.
 4. Attach as usual.
+
+Using tmux Tabs over Remote-SSH hasn't been tested yet, including [dropping files](#dropping-files).
+If something doesn't work, please open an issue.
 
 The main machine must stay awake. A sleeping or lid-closed laptop pauses your work.
 

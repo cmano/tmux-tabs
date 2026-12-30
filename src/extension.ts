@@ -2,6 +2,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { DropView } from './drop';
+import { FileStore } from './files';
 import { Tmux, TmuxWindow, findTmux, isGone } from './tmux';
 import {
   LayoutNode,
@@ -92,10 +94,13 @@ function makeTmux(): Tmux {
 }
 
 /** Layout files live on the tmux machine, so they follow the session over Remote-SSH. */
+function stateDir(): string {
+  // TMUXTABS_STATE_DIR lets the VS Code tests keep their files out of ~/.tmuxtabs.
+  return process.env.TMUXTABS_STATE_DIR || path.join(os.homedir(), '.tmuxtabs');
+}
+
 function layoutPath(name: string): string {
-  // TMUXTABS_STATE_DIR lets the VS Code tests keep their layout files out of ~/.tmuxtabs.
-  const dir = process.env.TMUXTABS_STATE_DIR || path.join(os.homedir(), '.tmuxtabs');
-  return path.join(dir, `${name.replace(/[^A-Za-z0-9_.-]/g, '_')}.json`);
+  return path.join(stateDir(), `${name.replace(/[^A-Za-z0-9_.-]/g, '_')}.json`);
 }
 
 /** Killed from the panel, a session starts afresh next time, and a reload doesn't look for it. */
@@ -817,6 +822,22 @@ function activeTab(): [string, Tab] | undefined {
   );
 }
 
+/** For the drop zone: the tab in front now, and a way to put text in it as a paste, without Enter. */
+function dropTarget() {
+  const front = activeTab();
+  if (!front) {
+    return undefined;
+  }
+  const [id, tab] = front;
+  return {
+    label: tab.label,
+    type: async (text: string) => {
+      await makeTmux().paste(id, text);
+      tabs.get(id)?.terminal.show(false);
+    },
+  };
+}
+
 /** Keeps `tmuxtabs.tabActive`, which our shortcuts depend on, and the panel's marked row up to date. */
 let wasActive = false;
 function updateActive(): void {
@@ -1475,6 +1496,7 @@ function command(id: string, run: (...args: never[]) => Promise<void>): vscode.D
 /** What the VS Code tests use. */
 interface Exports {
   tree: vscode.TreeDataProvider<Node>;
+  drop: DropView;
   badges: vscode.FileDecorationProvider;
   owners: Map<number, string>;
   reattach: () => Promise<void>;
@@ -1564,6 +1586,19 @@ export function activate(context: vscode.ExtensionContext): Exports {
   const tree = new SessionTree();
   const view = vscode.window.createTreeView('tmuxtabs.sessions', { treeDataProvider: tree });
   panel = { tree, view };
+  const store = new FileStore(path.join(stateDir(), 'files'));
+  const drop = new DropView(store, dropTarget);
+  const dropView = vscode.window.createTreeView('tmuxtabs.files', { treeDataProvider: drop, dragAndDropController: drop });
+  void store.cleanup().catch(() => undefined);
+  const dropTimer = setInterval(() => dropView.visible && drop.refresh(), 60000); // the ages, and drops in other windows
+  const say = (e: unknown) => void vscode.window.showErrorMessage(`tmux Tabs: ${e instanceof Error ? e.message : String(e)}`);
+  context.subscriptions.push(
+    dropView,
+    { dispose: () => clearInterval(dropTimer) },
+    dropView.onDidChangeVisibility(() => drop.refresh()),
+    vscode.commands.registerCommand('tmuxtabs.copyPath', (row) => drop.copy(row).catch(say)),
+    vscode.commands.registerCommand('tmuxtabs.typePath', (row) => drop.type(row).catch(say))
+  );
   const treeTimer = setInterval(() => {
     if (view.visible) {
       void tree.poll().catch(() => undefined);
@@ -1591,7 +1626,7 @@ export function activate(context: vscode.ExtensionContext): Exports {
   sweep();
   const later = setTimeout(sweep, 35000);
   context.subscriptions.push({ dispose: () => clearTimeout(later) });
-  return { tree, badges, owners, reattach, view, memory, tabActive: () => wasActive };
+  return { tree, drop, badges, owners, reattach, view, memory, tabActive: () => wasActive };
 }
 
 export async function deactivate(): Promise<void> {

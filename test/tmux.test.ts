@@ -245,3 +245,19 @@ test('the Claude hook script records and clears a window state', async () => {
   execFileSync(script, ['clear'], { env });
   assert.equal((await tmux.listWindows('work'))[0].state, '');
 });
+
+test('paste types into the pane without Enter, even when scrolled back, and leaves no buffer', async () => {
+  const id = await tmux.newWindow('work', 'paste');
+  await tmux.run(['respawn-pane', '-k', '-t', id, 'cat']);
+  await tmux.run(['copy-mode', '-t', id]);
+  await tmux.paste(id, '-x /a\\ b.png ');
+  let screen = '';
+  for (let i = 0; i < 30 && !screen.includes('b.png'); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    await tmux.run(['send-keys', '-t', id, '-X', 'cancel']).catch(() => undefined);
+    screen = await tmux.run(['capture-pane', '-p', '-t', id]);
+  }
+  assert.equal(screen.trim(), '-x /a\\ b.png'); // cat would repeat the line had Enter been sent
+  assert.equal((await tmux.run(['list-buffers'])).trim(), '');
+  await tmux.killWindow(id);
+});

@@ -152,6 +152,13 @@ export class Tmux {
     await this.run(['rename-window', '-t', windowId, name]);
   }
 
+  /** Puts text in the window's active pane as a paste. Unlike keys, it works while the pane is scrolled back. */
+  async paste(windowId: string, text: string): Promise<void> {
+    const buffer = `tmuxtabs-${process.pid}`;
+    await this.run(['set-buffer', '-b', buffer, '--', text]);
+    await this.run(['paste-buffer', '-p', '-d', '-b', buffer, '-t', windowId]);
+  }
+
   async killWindow(windowId: string): Promise<void> {
     await this.run(['kill-window', '-t', windowId]);
   }

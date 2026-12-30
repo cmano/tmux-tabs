@@ -110,6 +110,15 @@
       {
         "command": "tmuxtabs.openTmuxSetting",
         "title": "tmux Tabs: Open the tmux path setting"
+      },
+      {
+        "command": "tmuxtabs.copyPath",
+        "title": "Copy path",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "tmuxtabs.typePath",
+        "title": "Type path into the tab in front"
       }
     ],
     "menus": {
@@ -194,6 +203,14 @@
         {
           "command": "tmuxtabs.openTmuxSetting",
           "when": "tmuxtabs.tmuxMissing"
+        },
+        {
+          "command": "tmuxtabs.copyPath",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.typePath",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -273,6 +290,21 @@
           "command": "tmuxtabs.treeKillSession",
           "when": "view == tmuxtabs.sessions && viewItem =~ /^(session|attached)$/",
           "group": "2_stop@1"
+        },
+        {
+          "command": "tmuxtabs.copyPath",
+          "when": "view == tmuxtabs.files && viewItem == file",
+          "group": "inline@1"
+        },
+        {
+          "command": "tmuxtabs.typePath",
+          "when": "view == tmuxtabs.files && viewItem == file",
+          "group": "1_use@1"
+        },
+        {
+          "command": "tmuxtabs.copyPath",
+          "when": "view == tmuxtabs.files && viewItem == file",
+          "group": "1_use@2"
         }
       ]
     },
@@ -341,7 +373,13 @@
       "tmuxtabs": [
         {
           "id": "tmuxtabs.sessions",
-          "name": "Sessions"
+          "name": "Sessions",
+          "size": 3
+        },
+        {
+          "id": "tmuxtabs.files",
+          "name": "Drop files",
+          "size": 1
         }
       ]
     },

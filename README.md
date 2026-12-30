@@ -9,6 +9,7 @@ you close the window, reload, or go home.
 - **One tab per tmux window.** Closing a tab only detaches; the window keeps running.
 - **Panes and tabs from VS Code.** Drag a tab to another pane, or split
   with ⌘\. Double-click a tab to widen its pane, and again to even them out.
+- **A place to drop files.** Drop them on the panel and their paths are typed into the tab in front, over SSH too.
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
 - **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
 - **AI tool tabs.** Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity get their own icon,
@@ -83,6 +84,20 @@ names, use **tmux: Rename** and leave it empty.
   return to typing.
 - **Copying** follows your tmux settings. With tmux's mouse mode on, dragging copies as soon as you let go.
 - **Typing `exit`** closes the tab and ends its window, like any terminal.
+
+### Dropping files
+
+Drop files on **Drop files** in the tmux Tabs panel. If the panel is closed, hold the files over its
+icon for a second and it opens.
+
+- The paths are typed into the tmux tab in front, without Enter, and copied so you can paste them elsewhere.
+- Over SSH, the files are first copied to the other computer, into `~/.tmuxtabs/files`. Copies are
+  deleted a week after you last used them. Folders can't be copied.
+- With no SSH, the file is used where it is. Only temporary ones, like a screenshot's thumbnail, are copied.
+- Recent files are listed below. Click one to type its path again, or use its copy button.
+
+Dropping a file straight on a tab still works on your own computer, but over SSH it types a path the
+other computer doesn't have.
 
 ### Sessions
 

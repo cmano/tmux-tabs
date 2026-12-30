@@ -8,7 +8,7 @@ you close the window, reload, or go home.
 
 - **One tab per tmux window.** Closing a tab only detaches; the window keeps running.
 - **Panes and tabs from VS Code.** Drag a tab to another pane, or split
-  with ⌘\.
+  with ⌘\. Double-click a tab to widen its pane, and again to even them out.
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
 - **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
 - **AI tool tabs.** Claude Code, Codex, OpenCode and Antigravity get their own icon and name.

@@ -2,8 +2,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { DropView } from './drop';
+import { DropView, recentPanel } from './drop';
 import { FileStore } from './files';
+import { Panel, PanelMessage } from './panel';
 import { Tmux, TmuxWindow, findTmux, isGone } from './tmux';
 import {
   LayoutNode,
@@ -21,6 +22,7 @@ import {
   count,
   describe,
   sessionFor,
+  placeOf,
   tildePath,
   typedName,
   uniqueLabel,
@@ -65,7 +67,7 @@ const made = new WeakSet<vscode.Terminal>();
 /** Set on activation. The session this workspace was attached to, and the hints already shown. */
 let memory: { workspace: vscode.Memento; everywhere: vscode.Memento };
 /** The panel. Set on activation. */
-let panel: { tree: SessionTree; view: vscode.TreeView<Node> } | undefined;
+let panel: Panel | undefined;
 /** There is no tmux to run. */
 let missing = false;
 /** When a tab was first seen without its editor tab, or 0. */
@@ -573,11 +575,11 @@ async function restore(tmux: Tmux, focus = true): Promise<void> {
 async function attach(named?: unknown): Promise<void> {
   const tmux = makeTmux();
   let pick: string | undefined;
-  const node = named as Node | undefined;
+  const card = named as { session?: unknown } | undefined;
   if (typeof named === 'string') {
     pick = named; // Passed by the panel. The palette passes nothing.
-  } else if (node?.kind === 'session') {
-    pick = node.name; // the row's menu
+  } else if (typeof card?.session === 'string') {
+    pick = card.session; // the card's right-click menu
   } else {
     const names = await tmux.userSessions();
     if (names.length === 0) {
@@ -840,26 +842,16 @@ function dropTarget() {
 
 /** Keeps `tmuxtabs.tabActive`, which our shortcuts depend on, and the panel's marked row up to date. */
 let wasActive = false;
+let marked: string | undefined; // the window the panel shows as in front
 function updateActive(): void {
   const now = activeTab() !== undefined;
   if (now !== wasActive) {
     wasActive = now;
     void vscode.commands.executeCommand('setContext', 'tmuxtabs.tabActive', now);
   }
-  markRow();
-}
-
-/** Marks the active tab's row in the panel, once each time another tab becomes active. */
-let marked = '';
-function markRow(): void {
-  const id = activeTab()?.[0];
-  if (!panel?.view.visible || renaming || !id || id === marked) {
-    return;
-  }
-  const row = panel.tree.row(id);
-  if (row) {
-    marked = id;
-    void Promise.resolve(panel.view.reveal(row, { select: true, focus: false })).catch(() => (marked = ''));
+  if (activeTab()?.[0] !== marked) {
+    marked = activeTab()?.[0];
+    panel?.refresh();
   }
 }
 
@@ -1014,25 +1006,34 @@ async function killWindow(): Promise<void> {
 }
 
 /**
- * Asks before stopping anything. VS Code gives the first button to the Enter key and won't let the
- * Cancel it adds be that one, so the first button is a harmless one.
+ * Asks before stopping anything, in a small box at the top. The first line is the one Enter picks, so
+ * it's the harmless one. Clicking elsewhere or Escape keeps things running too.
  */
-async function sure(question: string, detail?: string): Promise<boolean> {
-  return (await vscode.window.showWarningMessage(question, { modal: true, detail }, 'Keep running', 'Kill')) === 'Kill';
+async function sure(question: string): Promise<boolean> {
+  const answer = await vscode.window.showQuickPick([{ label: 'Keep running' }, { label: 'Kill' }], {
+    title: question,
+    placeHolder: 'Anything running in it will stop',
+  });
+  return answer?.label === 'Kill';
 }
 
-/** Kills a window after asking, unless tmux restarted meanwhile: the id would then be another window's. */
+/** Kills a window after asking. */
 async function confirmKill(w: TmuxWindow, of: string): Promise<void> {
   const tmux = makeTmux();
   const asked = (of === session && server) || (await tmux.server());
-  if (!(await sure(`Kill tmux window "${describe(w, os.homedir())}"? Anything running in it will stop.`))) {
-    return;
+  if (await sure(`Kill tmux window "${describe(w, os.homedir())}"?`)) {
+    await killNow(w.id, of, asked);
   }
+}
+
+/** Kills a window, unless tmux restarted since the question was asked: the id would then be another window's. */
+async function killNow(id: string, of: string, asked: string): Promise<void> {
+  const tmux = makeTmux();
   if ((await tmux.server().catch(() => '')) !== asked) {
     void vscode.window.showWarningMessage('tmux Tabs: tmux has restarted since. Nothing was killed.');
     return syncWindows();
   }
-  await tmux.killWindow(w.id);
+  await tmux.killWindow(id);
   // The last window takes its session with it, so that session was killed from here too.
   if ((await tmux.userSessions()).includes(of)) {
     return syncWindows();
@@ -1146,12 +1147,14 @@ async function tabRename(resource?: vscode.Uri, context?: TabContext): Promise<v
   await askName(found[0]);
 }
 
-/** The panel's pencil button, or F2 on a row. */
-async function treeRename(clicked?: Node): Promise<void> {
-  const node = clicked ?? (await focusedRow());
-  if (node?.kind === 'window') {
-    await askName(node.window.id, node.session);
-  }
+/** Right-click "Rename" on a card in the panel. */
+async function panelRename(card: { id: string; session: string }): Promise<void> {
+  await askName(card.id, card.session);
+}
+
+/** Right-click "Kill" on a card or a session. The question shows in the card. */
+async function panelKill(card: { id?: string; session: string }): Promise<void> {
+  await panel?.send({ type: 'ask', key: card.id ? `w:${card.id}` : `s:${card.session}` });
 }
 
 /** "Rename tab" in the Command Palette. */
@@ -1162,33 +1165,6 @@ async function renameActive(): Promise<void> {
     return;
   }
   await askName(active[0]);
-}
-
-/**
- * The panel row the keyboard is on. VS Code only tells us which row is selected, and the arrow keys
- * don't select. So toggle that row: whatever changes is the one. Then toggle it back.
- */
-async function focusedRow(): Promise<Node | undefined> {
-  const view = panel?.view;
-  if (!view) {
-    return undefined;
-  }
-  const key = (n: Node) => (n.kind === 'window' ? `${n.session}:${n.window.id}` : n.name);
-  const toggle = async () => {
-    const was = view.selection;
-    await vscode.commands.executeCommand('list.toggleSelection');
-    await until(() => view.selection !== was);
-    return view.selection;
-  };
-  const before = view.selection;
-  const after = await toggle();
-  if (after === before) {
-    return undefined;
-  }
-  await toggle();
-  const only = (a: readonly Node[], b: readonly Node[]) => a.filter((n) => !b.some((m) => key(m) === key(n)));
-  const changed = [...only(after, before), ...only(before, after)];
-  return changed.length === 1 ? changed[0] : undefined;
 }
 
 /** Closes every tab and leaves the session. The layout is saved first, so attaching again restores it. */
@@ -1253,113 +1229,72 @@ async function newSession(): Promise<void> {
   await attachTo(tmux, name);
 }
 
-type Node =
-  | { kind: 'session'; name: string; windows: TmuxWindow[]; elsewhere: boolean }
-  | { kind: 'window'; session: string; window: TmuxWindow };
+/** What the Sessions panel shows: every session and its windows. */
+async function sessionsModel() {
+  const tmux = makeTmux();
+  const home = os.homedir();
+  const sessions = missing ? [] : await Promise.all((await tmux.sessions()).map(async ({ name, viewers }) => {
+    const attached = name === session;
+    const windows = await tmux.listWindows(name).catch(() => []);
+    return {
+      name,
+      attached,
+      elsewhere: viewers.some((v) => !v.startsWith(`tmuxtabs-${process.pid}-`)),
+      waiting: windows.filter((w) => stateOf(w) === 'waiting').length,
+      windows: windows.map((w) => ({
+        id: w.id,
+        name: windowName(w),
+        tool: toolOf(w.command),
+        state: stateOf(w),
+        closed: attached && !tabs.has(w.id),
+        folder: tildePath(w.path, home),
+        ...placeOf(w.path, home),
+        tip: `${windowName(w)} \u00b7 window ${w.index}\n${tildePath(w.path, home)}`,
+      })),
+    };
+  }));
+  return {
+    missing,
+    folder: (vscode.workspace.workspaceFolders?.length ?? 0) > 0,
+    // Goes back to us with a kill, so that one asked about before tmux restarted is refused.
+    server: sessions.length > 0 ? await tmux.server().catch(() => '') : '',
+    active: activeTab()?.[0],
+    sessions,
+  };
+}
 
-/** The left-rail panel: every session and its windows. */
-class SessionTree implements vscode.TreeDataProvider<Node> {
-  private readonly changed = new vscode.EventEmitter<void>();
-  readonly onDidChangeTreeData = this.changed.event;
-  private last = '';
-  private roots: Node[] = [];
-  /** The attached session's rows, by window id. */
-  private rows = new Map<string, Node>();
+/** The tools' icons as data, light and dark, since the panel's page can't read files. */
+async function panelIcons(): Promise<Record<string, { light: string; dark: string }>> {
+  const data = (uri: vscode.Uri) => `data:image/svg+xml;base64,${fs.readFileSync(uri.fsPath).toString('base64')}`;
+  return Object.fromEntries(['', 'claude', 'codex', 'opencode', 'antigravity', 'copilot', 'grok'].map((tool) => {
+    const art = artwork(tool);
+    return [tool || 'shell', art instanceof vscode.Uri ? { light: data(art), dark: data(art) } : { light: data(art.light), dark: data(art.dark) }];
+  }));
+}
 
-  async getChildren(node?: Node): Promise<Node[]> {
-    const tmux = makeTmux();
-    if (!node) {
-      this.roots = await Promise.all((await tmux.sessions()).map(async ({ name, viewers }): Promise<Node> => ({
-        kind: 'session',
-        name,
-        windows: await tmux.listWindows(name).catch(() => []),
-        elsewhere: viewers.some((v) => !v.startsWith(`tmuxtabs-${process.pid}-`)),
-      })));
-      return this.roots;
-    }
-    if (node.kind !== 'session') {
-      return [];
-    }
-    const rows = (await tmux.listWindows(node.name)).map((window): Node => ({ kind: 'window', session: node.name, window }));
-    if (node.name === session) {
-      this.rows = new Map(rows.map((r) => [r.kind === 'window' ? r.window.id : '', r]));
-    }
-    return rows;
-  }
-
-  getParent(node: Node): Node | undefined {
-    return node.kind === 'window' ? this.roots.find((r) => r.kind === 'session' && r.name === node.session) : undefined;
-  }
-
-  /** The row of a window of the attached session, if the panel has listed it. */
-  row(id: string): Node | undefined {
-    const row = this.rows.get(id);
-    return row?.kind === 'window' && row.session === session ? row : undefined;
-  }
-
-  getTreeItem(node: Node): vscode.TreeItem {
-    if (node.kind === 'window') {
-      const w = node.window;
-      const item = new vscode.TreeItem(windowName(w));
-      item.id = `window:${node.session}:${w.id}`;
-      item.iconPath = artwork(toolOf(w.command));
-      const closed = node.session === session && !tabs.has(w.id) ? 'running, tab closed' : '';
-      const doing = MARKS[stateOf(w)]?.[2].toLowerCase() ?? '';
-      item.description = [w.index, closed, doing, tildePath(w.path, os.homedir())].filter((x) => x !== '').join(' \u00b7 ');
-      item.tooltip = [describe(w, os.homedir()), closed || doing ? [closed, doing].filter(Boolean).join(', ') : ''].filter(Boolean).join('\n');
-      item.contextValue = 'window';
-      item.command = { command: 'tmuxtabs.showWindow', title: 'Show', arguments: [w.id, node.session] };
-      return item;
-    }
-    const attached = node.name === session;
-    const item = new vscode.TreeItem(
-      node.name,
-      attached ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed
-    );
-    // A different id once attached, so it opens expanded.
-    item.id = `${attached ? 'attached' : 'session'}:${node.name}`;
-    item.iconPath = new vscode.ThemeIcon('terminal', attached ? new vscode.ThemeColor('terminal.ansiGreen') : undefined);
-    const waiting = attached ? 0 : node.windows.filter((w) => stateOf(w) === 'waiting').length;
-    item.description = [
-      waiting > 0 ? `! ${waiting} waiting` : '',
-      attached ? 'attached' : `running, ${count(node.windows.length, 'window')}`,
-      node.elsewhere ? `${attached ? 'also ' : ''}open in another VS Code window` : '',
-    ].filter(Boolean).join(' \u00b7 ');
-    item.tooltip = attached ? undefined : `${node.name}: click to attach`;
-    item.contextValue = attached ? 'attached' : 'session';
-    if (!attached) {
-      item.command = { command: 'tmuxtabs.attach', title: 'Attach', arguments: [node.name] };
-    }
-    return item;
-  }
-
-  refresh(): void {
-    this.changed.fire();
-  }
-
-  /** Redraws only when something shown has changed. */
-  async poll(): Promise<void> {
-    const tmux = makeTmux();
-    const all = [];
-    for (const { name, viewers } of await tmux.sessions()) {
-      const windows = await tmux.listWindows(name);
-      const elsewhere = viewers.some((v) => !v.startsWith(`tmuxtabs-${process.pid}-`));
-      all.push([name, elsewhere, windows.map((w) => [w.id, w.index, windowName(w), toolOf(w.command), tabs.has(w.id), stateOf(w), w.path])]);
-    }
-    const now = JSON.stringify([session, all]);
-    if (now !== this.last) {
-      this.last = now;
-      this.refresh();
-    }
+/** A click or a key in the Sessions panel. */
+async function onPanel(m: PanelMessage): Promise<void> {
+  const { id = '', session: of = '', server: asked = '' } = m;
+  const run = (name: string, ...args: unknown[]) => vscode.commands.executeCommand<void>(`tmuxtabs.${name}`, ...args);
+  switch (m.do) {
+    case 'show': return run('showWindow', id, of);
+    case 'attach': return run('attach', of);
+    case 'new': return run('newWindow');
+    case 'detach': return run('detachAll');
+    case 'rename': return run('treeRename', { id, session: of });
+    case 'kill': return guarded(async () => {
+      if ((await makeTmux().listWindows(of)).some((w) => w.id === id)) {
+        await killNow(id, of, asked);
+      }
+    })();
+    case 'killSession': return guarded(() => killSession(of, asked))();
+    case 'newSession': case 'checkTmux': case 'openTmuxSetting': return run(m.do);
   }
 }
 
 /** Brings a window's tab to the front, opening it again if it was closed. */
-async function showWindow(target: string | Node, from?: string): Promise<void> {
-  if (typeof target !== 'string' && target.kind !== 'window') {
-    return;
-  }
-  const [id, of] = typeof target === 'string' ? [target, from] : [target.window.id, target.session]; // a click, or the row's menu
+async function showWindow(target: string | { id: string; session: string }, from?: string): Promise<void> {
+  const [id, of] = typeof target === 'string' ? [target, from] : [target.id, target.session]; // a click, or the card's menu
   if (of && of !== session) {
     await attach(of);
   }
@@ -1385,30 +1320,21 @@ async function showWindow(target: string | Node, from?: string): Promise<void> {
   });
 }
 
-/** The panel's trash button, or Delete on a row, after confirming. */
-async function treeKill(clicked?: Node): Promise<void> {
-  const node = clicked ?? (await focusedRow());
-  if (!node) {
-    return;
-  }
-  if (node.kind === 'window') {
-    return confirmKill(node.window, node.session);
-  }
+/** Kills a whole session. The panel has already asked. */
+async function killSession(name: string, asked: string): Promise<void> {
   const tmux = makeTmux();
-  const windows = await tmux.listWindows(node.name);
-  const names = windows.slice(0, 10).map((w) => describe(w, os.homedir()));
-  if (windows.length > names.length) {
-    names.push(`and ${windows.length - names.length} more`);
-  }
-  const what = windows.length === 1 ? 'Its window' : `Its ${windows.length} windows`;
-  if (!(await sure(`Kill the whole tmux session "${node.name}"? ${what} and everything running there will stop.`, names.join('\n')))) {
+  if ((await tmux.server().catch(() => '')) !== asked) {
+    void vscode.window.showWarningMessage('tmux Tabs: tmux has restarted since. Nothing was killed.');
     return;
   }
-  if (node.name === session) {
+  if (!(await tmux.userSessions()).includes(name)) {
+    return;
+  }
+  if (name === session) {
     await locked(detach);
   }
-  await tmux.killSession(node.name);
-  await forgetSession(node.name);
+  await tmux.killSession(name);
+  await forgetSession(name);
 }
 
 /** Turns each pane of the active window into its own window, so VS Code can arrange them as tabs. */
@@ -1454,7 +1380,7 @@ async function checkTmux(): Promise<boolean> {
   if (missing === found) {
     missing = !found;
     await vscode.commands.executeCommand('setContext', 'tmuxtabs.tmuxMissing', missing);
-    panel?.tree.refresh();
+    panel?.refresh();
   }
   return found;
 }
@@ -1478,9 +1404,9 @@ function sayMissing(): void {
   });
 }
 
-/** Registers a command that needs tmux. Whatever goes wrong is shown: a button in the panel would fail silently. */
-function command(id: string, run: (...args: never[]) => Promise<void>): vscode.Disposable {
-  return vscode.commands.registerCommand(id, async (...args: unknown[]) => {
+/** Wraps something that needs tmux. Whatever goes wrong is shown: a button in the panel would fail silently. */
+function guarded(run: (...args: never[]) => Promise<void>): (...args: unknown[]) => Promise<void> {
+  return async (...args) => {
     if (!(await checkTmux())) {
       return sayMissing();
     }
@@ -1489,18 +1415,20 @@ function command(id: string, run: (...args: never[]) => Promise<void>): vscode.D
     } catch (e) {
       void vscode.window.showErrorMessage(`tmux Tabs: ${e instanceof Error ? e.message : String(e)}`);
     }
-    panel?.tree.refresh();
-  });
+    panel?.refresh();
+  };
 }
+
+const command = (id: string, run: (...args: never[]) => Promise<void>) => vscode.commands.registerCommand(id, guarded(run));
 
 /** What the VS Code tests use. */
 interface Exports {
-  tree: vscode.TreeDataProvider<Node>;
+  panel: Panel;
+  recent: Panel;
   drop: DropView;
   badges: vscode.FileDecorationProvider;
   owners: Map<number, string>;
   reattach: () => Promise<void>;
-  view: vscode.TreeView<Node>;
   memory: typeof memory;
   tabActive: () => boolean;
 }
@@ -1512,11 +1440,11 @@ export function activate(context: vscode.ExtensionContext): Exports {
     command('tmuxtabs.attach', attach),
     command('tmuxtabs.newSession', newSession),
     command('tmuxtabs.showWindow', showWindow),
-    command('tmuxtabs.treeKill', treeKill),
+    command('tmuxtabs.treeKill', panelKill),
     command('tmuxtabs.tabDetach', tabDetach),
     command('tmuxtabs.tabKill', tabKill),
     command('tmuxtabs.tabRename', tabRename),
-    command('tmuxtabs.treeRename', treeRename),
+    command('tmuxtabs.treeRename', panelRename),
     vscode.window.registerFileDecorationProvider(badges),
     command('tmuxtabs.newWindow', newWindow),
     command('tmuxtabs.showHidden', showHidden),
@@ -1526,7 +1454,7 @@ export function activate(context: vscode.ExtensionContext): Exports {
     command('tmuxtabs.splitRight', splitRight),
     command('tmuxtabs.renameTab', renameActive),
     command('tmuxtabs.newHomeSession', newSession),
-    command('tmuxtabs.treeKillSession', treeKill),
+    command('tmuxtabs.treeKillSession', panelKill),
     vscode.commands.registerCommand('tmuxtabs.checkTmux', checkAgain),
     vscode.commands.registerCommand('tmuxtabs.openTmuxSetting', () => vscode.commands.executeCommand('workbench.action.openSettings', 'tmuxtabs.tmuxPath')),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -1554,7 +1482,7 @@ export function activate(context: vscode.ExtensionContext): Exports {
           return;
         }
         updateActive();
-        panel?.tree.refresh();
+        panel?.refresh();
         // A reload closes every terminal first, then stops this host within moments.
         // Wait before counting this as the user hiding the window: if the host stops
         // first, the timer never fires and nothing is hidden.
@@ -1583,29 +1511,26 @@ export function activate(context: vscode.ExtensionContext): Exports {
     // Sizes change without any tab event, so check the layout every few seconds.
     { dispose: () => clearInterval(timer) }
   );
-  const tree = new SessionTree();
-  const view = vscode.window.createTreeView('tmuxtabs.sessions', { treeDataProvider: tree });
-  panel = { tree, view };
+  const sessions = new Panel('sessions', iconDirs.media, sessionsModel, onPanel, panelIcons);
+  panel = sessions;
   const store = new FileStore(path.join(stateDir(), 'files'));
   const drop = new DropView(store, dropTarget);
+  const recent = recentPanel(drop, iconDirs.media);
+  drop.onDidChange(() => recent.refresh());
   const dropView = vscode.window.createTreeView('tmuxtabs.files', { treeDataProvider: drop, dragAndDropController: drop });
   void store.cleanup().catch(() => undefined);
-  const dropTimer = setInterval(() => dropView.visible && drop.refresh(), 60000); // the ages, and drops in other windows
+  const dropTimer = setInterval(() => recent.refresh(), 60000); // the ages, and drops in other windows
   const say = (e: unknown) => void vscode.window.showErrorMessage(`tmux Tabs: ${e instanceof Error ? e.message : String(e)}`);
   context.subscriptions.push(
     dropView,
+    vscode.window.registerWebviewViewProvider('tmuxtabs.sessions', sessions),
+    vscode.window.registerWebviewViewProvider('tmuxtabs.recent', recent),
     { dispose: () => clearInterval(dropTimer) },
-    dropView.onDidChangeVisibility(() => drop.refresh()),
-    vscode.commands.registerCommand('tmuxtabs.copyPath', (row) => drop.copy(row).catch(say)),
-    vscode.commands.registerCommand('tmuxtabs.typePath', (row) => drop.type(row).catch(say))
+    ...(['open', 'copy', 'type', 'forget'] as const).map((what) =>
+      vscode.commands.registerCommand(`tmuxtabs.${what}Path`, (card: { path: string }) => drop.act(what, card.path).catch(say)))
   );
-  const treeTimer = setInterval(() => {
-    if (view.visible) {
-      void tree.poll().catch(() => undefined);
-      markRow();
-    }
-  }, 2000);
-  context.subscriptions.push(view, { dispose: () => clearInterval(treeTimer) });
+  const panelTimer = setInterval(() => sessions.refresh(), 2000);
+  context.subscriptions.push({ dispose: () => clearInterval(panelTimer) });
   const timer = setInterval(() => void saveLayout(), 3000);
   const syncTimer = setInterval(() => {
     if (missing) {
@@ -1626,7 +1551,7 @@ export function activate(context: vscode.ExtensionContext): Exports {
   sweep();
   const later = setTimeout(sweep, 35000);
   context.subscriptions.push({ dispose: () => clearTimeout(later) });
-  return { tree, drop, badges, owners, reattach, view, memory, tabActive: () => wasActive };
+  return { panel: sessions, recent, drop, badges, owners, reattach, memory, tabActive: () => wasActive };
 }
 
 export async function deactivate(): Promise<void> {

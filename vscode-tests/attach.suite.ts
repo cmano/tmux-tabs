@@ -244,24 +244,23 @@ suite('tmuxtabs in VS Code', function () {
   });
 
   test('the panel lists sessions without helpers, and reopens a closed window', async () => {
-    const { tree } = vscode.extensions.getExtension('local.tmux-tabs')!.exports;
-    const roots = await tree.getChildren();
-    const names: string[] = roots.map((n: { name: string }) => n.name);
+    const { panel } = vscode.extensions.getExtension('local.tmux-tabs')!.exports;
+    const listed = async (name: string) => (await panel.model()).sessions.find((s: { name: string }) => s.name === name);
+    const names: string[] = (await panel.model()).sessions.map((s: { name: string }) => s.name);
     assert.ok(names.includes(SESSION) && !names.some((n) => /^tmuxtabs-\d+-\d+$/.test(n)), `sessions: ${JSON.stringify(names)}`);
     await vscode.commands.executeCommand('tmuxtabs.attach', SESSION);
     await sleep(2000);
-    const children = await tree.getChildren((await tree.getChildren()).find((n: { name: string }) => n.name === SESSION));
+    const children = (await listed(SESSION)).windows;
     assert.equal(children.length, (await tmux.listWindows(SESSION)).length);
     await tmux.run(['new-session', '-d', '-s', 'elsewhere']);
-    const other = (await tree.getChildren()).find((n: { name: string }) => n.name === 'elsewhere');
-    assert.equal((await tree.getChildren(other)).length, 1, 'a session we are not attached to lists no windows');
+    assert.equal((await listed('elsewhere')).windows.length, 1, 'a session we are not attached to lists no windows');
     await tmux.run(['kill-session', '-t', 'elsewhere']);
     const count = tabs().length;
     vscode.window.terminals[vscode.window.terminals.length - 1].dispose();
     assert.ok(await until(() => tabs().length === count - 1), 'tab did not close');
     await sleep(2500);
     for (const child of children) {
-      await vscode.commands.executeCommand('tmuxtabs.showWindow', child.window.id);
+      await vscode.commands.executeCommand('tmuxtabs.showWindow', child.id);
     }
     assert.ok(await until(() => tabs().length === count), `tabs: ${JSON.stringify(tabs())}`);
   });
@@ -376,19 +375,19 @@ suite('tmuxtabs in VS Code', function () {
   async function answering(answer: string, work: () => Thenable<unknown>): Promise<string[]> {
     const asked: string[] = [];
     const window = vscode.window as unknown as Record<string, unknown>;
-    const real = window.showWarningMessage;
-    window.showWarningMessage = async (text: string, options?: { modal?: boolean }, ...buttons: string[]) => {
-      if (options?.modal) {
-        asked.push(text);
-        assert.equal(buttons[0], 'Keep running', 'Enter would kill');
-        return answer;
+    const real = window.showQuickPick;
+    window.showQuickPick = async (items: { label: string }[], options?: { title?: string }) => {
+      if (items.every((i) => i.label !== 'Kill')) {
+        return items[items.length - 1]; // which window
       }
-      return undefined;
+      asked.push(options?.title ?? '');
+      assert.equal(items[0].label, 'Keep running', 'Enter would kill');
+      return items.find((i) => i.label === answer);
     };
     try {
       await work();
     } finally {
-      window.showWarningMessage = real;
+      window.showQuickPick = real;
     }
     return asked;
   }
@@ -489,19 +488,17 @@ suite('tmuxtabs in VS Code', function () {
   });
 
   test('the panel says a closed tab is still running, and which tool waits in another session', async () => {
-    const { tree } = api();
-    const rows = async (name: string) => {
-      const root = (await tree.getChildren()).find((n: { name: string }) => n.name === name);
-      return { root: tree.getTreeItem(root), items: (await tree.getChildren(root)).map((n: unknown) => tree.getTreeItem(n)) };
-    };
+    const listed = async (name: string) => (await api().panel.model()).sessions.find((s: { name: string }) => s.name === name);
     terminals().find((t) => plain(t.name) === 'typed here')!.dispose();
     await sleep(500);
-    const row = (await rows(NEW)).items.find((i: vscode.TreeItem) => i.label === 'typed here');
-    assert.match(row.description, /^\d+ \u00b7 running, tab closed \u00b7 [~/]/);
+    const windows: { name: string; closed: boolean; folder: string }[] = (await listed(NEW)).windows;
+    assert.deepEqual(windows.filter((w) => w.closed).map((w) => w.name), ['typed here']);
+    assert.match(windows[0].folder, /^[~/]/);
     await tmux.run(['new-session', '-d', '-s', 'elsewhere']);
     await tmux.run(['split-window', '-d', '-t', '=elsewhere:']);
     await tmux.run(['set-option', '-w', '-t', '=elsewhere:', '@tmuxtabs_state', 'waiting']);
-    assert.equal((await rows('elsewhere')).root.description, '! 1 waiting \u00b7 running, 1 window');
+    const other = await listed('elsewhere');
+    assert.deepEqual([other.attached, other.waiting, other.windows.length, other.windows[0].closed], [false, 1, 1, false]);
     await tmux.run(['kill-session', '-t', '=elsewhere']);
   });
 
@@ -532,24 +529,36 @@ suite('tmuxtabs in VS Code', function () {
   });
 
   test('killing a window asks with its number and folder, and Keep running keeps it', async () => {
-    const { tree } = api();
-    const root = (await tree.getChildren()).find((n: { name: string }) => n.name === NEW);
-    const node = (await tree.getChildren(root)).pop();
     const before = await count();
-    const asked = await answering('Keep running', () => vscode.commands.executeCommand('tmuxtabs.treeKill', node));
+    const asked = await answering('Keep running', () => vscode.commands.executeCommand('tmuxtabs.killWindow'));
     assert.match(asked[0], / \u00b7 \d+ \u00b7 [~/]/);
     assert.equal(await count(), before);
-    await answering('Kill', () => vscode.commands.executeCommand('tmuxtabs.treeKill', node));
+    await answering('Kill', () => vscode.commands.executeCommand('tmuxtabs.killWindow'));
+    assert.equal(await count(), before - 1);
+  });
+
+  test("the panel's page starts, and its kill is refused after tmux restarts", async () => {
+    const { panel } = api();
+    await vscode.commands.executeCommand('tmuxtabs.sessions.focus');
+    assert.ok(await until(() => panel.ready), 'the page never started');
+    await vscode.commands.executeCommand('tmuxtabs.newWindow');
+    const before = await count();
+    const { server, sessions } = await panel.model();
+    const id = sessions.find((s: { name: string }) => s.name === NEW).windows.pop().id;
+    await panel.receive({ do: 'kill', id, session: NEW, server: 'an older one' });
+    await panel.receive({ do: 'killSession', session: NEW, server: 'an older one' });
+    assert.equal(await count(), before, 'killed something in a different tmux');
+    await panel.receive({ do: 'kill', id: 'no such window', session: NEW, server });
+    assert.equal(await count(), before);
+    await panel.receive({ do: 'kill', id, session: NEW, server });
     assert.equal(await count(), before - 1);
   });
 
   test('a session killed from the panel starts afresh, with no empty pane', async () => {
-    const { tree, memory } = api();
+    const { panel, memory } = api();
     const file = path.join(STATE_DIR, `${NEW}.json`);
     await until(() => fs.existsSync(file));
-    const root = (await tree.getChildren()).find((n: { name: string }) => n.name === NEW);
-    const asked = await answering('Kill', () => vscode.commands.executeCommand('tmuxtabs.treeKill', root));
-    assert.equal(asked.length, 1);
+    await panel.receive({ do: 'killSession', session: NEW, server: (await panel.model()).server });
     assert.ok(!fs.existsSync(file), 'the layout was kept');
     assert.equal(memory.workspace.get('session'), undefined);
     assert.ok(!(await tmux.listSessions()).includes(NEW));

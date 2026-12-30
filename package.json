@@ -69,7 +69,7 @@
       },
       {
         "command": "tmuxtabs.treeKill",
-        "title": "tmux: Stop this window",
+        "title": "tmux: Kill this window",
         "icon": "$(trash)"
       },
       {
@@ -83,7 +83,7 @@
       },
       {
         "command": "tmuxtabs.treeKillSession",
-        "title": "tmux: Stop this session",
+        "title": "tmux: Kill this session",
         "icon": "$(trash)"
       },
       {
@@ -118,7 +118,15 @@
       },
       {
         "command": "tmuxtabs.typePath",
-        "title": "Type path into the tab in front"
+        "title": "Insert path into the tab in front"
+      },
+      {
+        "command": "tmuxtabs.openPath",
+        "title": "Open file"
+      },
+      {
+        "command": "tmuxtabs.forgetPath",
+        "title": "Remove from this list"
       }
     ],
     "menus": {
@@ -211,6 +219,14 @@
         {
           "command": "tmuxtabs.typePath",
           "when": "false"
+        },
+        {
+          "command": "tmuxtabs.openPath",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.forgetPath",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -230,81 +246,61 @@
           "group": "navigation@2"
         }
       ],
-      "view/item/context": [
-        {
-          "command": "tmuxtabs.treeRename",
-          "when": "view == tmuxtabs.sessions && viewItem == window",
-          "group": "inline@1"
-        },
-        {
-          "command": "tmuxtabs.treeKill",
-          "when": "view == tmuxtabs.sessions && viewItem == window",
-          "group": "inline@2"
-        },
-        {
-          "command": "tmuxtabs.newWindow",
-          "when": "view == tmuxtabs.sessions && viewItem == attached",
-          "group": "inline@1"
-        },
-        {
-          "command": "tmuxtabs.detachAll",
-          "when": "view == tmuxtabs.sessions && viewItem == attached",
-          "group": "inline@2"
-        },
-        {
-          "command": "tmuxtabs.treeKillSession",
-          "when": "view == tmuxtabs.sessions && viewItem =~ /^(session|attached)$/",
-          "group": "inline@3"
-        },
+      "webview/context": [
         {
           "command": "tmuxtabs.showWindow",
-          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection == 'window'",
           "group": "1_open@1"
         },
         {
           "command": "tmuxtabs.treeRename",
-          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection == 'window'",
           "group": "1_open@2"
         },
         {
           "command": "tmuxtabs.treeKill",
-          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection == 'window'",
           "group": "2_stop@1"
         },
         {
           "command": "tmuxtabs.attach",
-          "when": "view == tmuxtabs.sessions && viewItem == session",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection == 'session'",
           "group": "1_open@1"
         },
         {
           "command": "tmuxtabs.newWindow",
-          "when": "view == tmuxtabs.sessions && viewItem == attached",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection == 'attached'",
           "group": "1_open@1"
         },
         {
           "command": "tmuxtabs.detachAll",
-          "when": "view == tmuxtabs.sessions && viewItem == attached",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection == 'attached'",
           "group": "1_open@2"
         },
         {
           "command": "tmuxtabs.treeKillSession",
-          "when": "view == tmuxtabs.sessions && viewItem =~ /^(session|attached)$/",
+          "when": "webviewId == 'tmuxtabs.sessions' && webviewSection =~ /^(session|attached)$/",
           "group": "2_stop@1"
         },
         {
-          "command": "tmuxtabs.copyPath",
-          "when": "view == tmuxtabs.files && viewItem == file",
-          "group": "inline@1"
-        },
-        {
-          "command": "tmuxtabs.typePath",
-          "when": "view == tmuxtabs.files && viewItem == file",
+          "command": "tmuxtabs.openPath",
+          "when": "webviewId == 'tmuxtabs.recent' && webviewSection == 'file'",
           "group": "1_use@1"
         },
         {
-          "command": "tmuxtabs.copyPath",
-          "when": "view == tmuxtabs.files && viewItem == file",
+          "command": "tmuxtabs.typePath",
+          "when": "webviewId == 'tmuxtabs.recent' && webviewSection == 'file'",
           "group": "1_use@2"
+        },
+        {
+          "command": "tmuxtabs.copyPath",
+          "when": "webviewId == 'tmuxtabs.recent' && webviewSection == 'file'",
+          "group": "1_use@3"
+        },
+        {
+          "command": "tmuxtabs.forgetPath",
+          "when": "webviewId == 'tmuxtabs.recent' && webviewSection == 'file'",
+          "group": "2_list@1"
         }
       ]
     },
@@ -327,22 +323,6 @@
         },
         "key": "shift+enter",
         "when": "tmuxtabs.tabActive && terminalEditorFocus"
-      },
-      {
-        "command": "tmuxtabs.treeRename",
-        "key": "f2",
-        "when": "focusedView == tmuxtabs.sessions && listFocus && !inputFocus"
-      },
-      {
-        "command": "tmuxtabs.treeKill",
-        "key": "delete",
-        "mac": "cmd+backspace",
-        "when": "focusedView == tmuxtabs.sessions && listFocus && !inputFocus"
-      },
-      {
-        "command": "tmuxtabs.treeKill",
-        "mac": "delete",
-        "when": "focusedView == tmuxtabs.sessions && listFocus && !inputFocus"
       }
     ],
     "configuration": {
@@ -374,32 +354,22 @@
         {
           "id": "tmuxtabs.sessions",
           "name": "Sessions",
-          "size": 3
+          "type": "webview",
+          "initialSize": 6
         },
         {
           "id": "tmuxtabs.files",
           "name": "Drop files",
-          "size": 1
+          "initialSize": 1
+        },
+        {
+          "id": "tmuxtabs.recent",
+          "name": "Recent files",
+          "type": "webview",
+          "initialSize": 3
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "tmuxtabs.sessions",
-        "when": "!tmuxtabs.tmuxMissing && workspaceFolderCount != 0",
-        "contents": "No tmux session is running.\n[New session for this folder](command:tmuxtabs.newSession)"
-      },
-      {
-        "view": "tmuxtabs.sessions",
-        "when": "!tmuxtabs.tmuxMissing && workspaceFolderCount == 0",
-        "contents": "No tmux session is running.\n[New session in your home folder](command:tmuxtabs.newHomeSession)"
-      },
-      {
-        "view": "tmuxtabs.sessions",
-        "when": "tmuxtabs.tmuxMissing",
-        "contents": "tmux isn't installed, or VS Code can't find it. On a Mac, run `brew install tmux` in a terminal.\n[Check again](command:tmuxtabs.checkTmux)\n[Open setting](command:tmuxtabs.openTmuxSetting)"
-      }
-    ],
     "configurationDefaults": {
       "terminal.integrated.commandsToSkipShell": [
         "tmuxtabs.splitRight"

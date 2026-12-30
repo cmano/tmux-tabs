@@ -295,6 +295,15 @@ export function tildePath(folder: string, home: string): string {
   return folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
 }
 
+/** A folder in a few words: its name, and for a git worktree the project it belongs to. */
+export function placeOf(folder: string, home: string): { project: string; leaf: string } {
+  const tree = /([^/]+)(?:\/\.[^/]+)?\/\.?worktrees\/([^/]+)/.exec(folder);
+  if (tree) {
+    return { project: tree[1], leaf: tree[2] };
+  }
+  return { project: '', leaf: folder === home ? '~' : folder.split('/').filter(Boolean).pop() ?? '/' };
+}
+
 /** What tells a window from others of the same name: "zsh \u00b7 3 \u00b7 ~/api". */
 export function describe(w: { name: string; title: string; custom?: string; command?: string; index: number; path: string }, home: string): string {
   return [windowName(w), w.index, tildePath(w.path, home)].filter((x) => x !== '').join(' \u00b7 ');

@@ -11,7 +11,7 @@ you close the window, reload, or go home.
   with ⌘\. Double-click a tab to widen its pane, and again to even them out.
 - **A place to drop files.** Drop them on the panel and their paths are typed into the tab in front.
   Over SSH they're copied across first (not tested yet).
-- **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
+- **A side panel** with a card for every tmux session and window. Click to open or attach. Point at a card to rename or kill.
 - **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
 - **AI tool tabs.** Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity get their own icon,
   and the tab shows the session's name (`/rename` in the tool changes it).
@@ -68,9 +68,9 @@ still running. **Detach all** stops that until you attach again.
 | Open a tab in a new pane | The split button, or ⌘\ (Ctrl+Shift+5 on Windows and Linux) |
 | Close one tab, leaving it running | Close it, or right-click it and choose **tmux: Detach** |
 | Close all of them, leaving them running | The plug icon on the attached session |
-| Reopen a closed tab | Click it in the panel (it says *running, tab closed*) |
-| Rename a tab | Right-click, **tmux: Rename**; or the pencil or F2 in the panel. Empty returns to automatic names |
-| Kill a window or session | The trash icon in the panel, or Delete (⌘⌫ on a Mac). It can't be undone |
+| Reopen a closed tab | Click it in the panel (it says *closed, still running*) |
+| Rename a tab | Right-click the tab, **tmux: Rename**; or point at its card in the panel and click the pencil, or press F2. Empty returns to automatic names |
+| Kill a window or session | Point at its card in the panel and click the trash icon, or press Delete (⌘⌫ on a Mac). The card asks first. It can't be undone |
 | Turn tmux split panes into tabs | **tmux Tabs: Split panes into tabs** |
 
 VS Code's own **Rename...** works too: the name you type becomes the tmux name. To go back to automatic
@@ -96,7 +96,9 @@ icon for a second and it opens.
   deleted a week after you last used them. Folders can't be copied. This part hasn't been tested over a
   real SSH connection yet.
 - With no SSH, the file is used where it is. Only temporary ones, like a screenshot's thumbnail, are copied.
-- Recent files are listed below. Click one to type its path again, or use its copy button.
+- **Recent files** are listed below, with a small picture for images. Click one to open it. Point at it
+  to insert its path into the tab in front, copy the path, or take it off the list.
+- **Paste a screenshot** there uses the picture on your clipboard, with no need to save it first.
 
 Dropping a file straight on a tab still works on your own computer, but over SSH it types a path the
 other computer doesn't have.

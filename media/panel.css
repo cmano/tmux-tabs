@@ -1,0 +1,77 @@
+body { padding: 0; font-size: var(--vscode-font-size); line-height: 1.3; color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus { outline: none; }
+:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+ul { list-style: none; margin: 0; padding: 0; }
+main { padding-bottom: 8px; }
+
+.row { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 12px; }
+.row:hover { background: var(--vscode-list-hoverBackground); }
+.row.active { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 2px 0 var(--vscode-terminal-ansiGreen); }
+/* The whole card is one button. The small buttons sit above it. */
+.hit { position: absolute; inset: 0; width: 100%; }
+.row > :not(.hit) { position: relative; pointer-events: none; }
+.acts button, .twist, .ask button { pointer-events: auto; }
+
+.icon { flex: none; width: 16px; height: 16px; }
+.body { flex: 1; min-width: 0; }
+.line { display: flex; align-items: center; gap: 8px; white-space: nowrap; min-height: 17px; }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.second { font-size: .92em; color: var(--vscode-descriptionForeground); }
+.where { flex: 1; min-width: 0; display: flex; gap: 4px; }
+.where span { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.where .project { flex-shrink: 100; min-width: 24px; }
+.where .sep { flex: none; }
+.state, .note { flex: none; font-size: .88em; }
+.working { color: var(--vscode-charts-blue); }
+.done { color: var(--vscode-charts-green); }
+.waiting { color: var(--vscode-statusBarItem-warningForeground, #fff); background: var(--vscode-statusBarItem-warningBackground, #9a5b00); padding: 0 6px; border-radius: 3px; font-weight: 600; }
+.closed .icon, .closed .name { opacity: .6; }
+.closed .name { font-weight: 400; }
+
+/* Buttons show on hover, or on the card the keyboard is on. */
+.acts { flex: none; display: none; gap: 2px; margin: -3px 0; }
+.row:hover .acts, .row:focus-within .acts { display: flex; }
+.row:hover .note, .row:focus-within .note { display: none; }
+.acts button, .twist { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 4px; color: var(--vscode-icon-foreground); }
+.acts button:hover, .twist:hover { background: var(--vscode-toolbar-hoverBackground); }
+.acts svg, .twist svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.session { padding: 3px 10px 3px 4px; }
+.session .twist { flex: none; width: 18px; }
+.session .twist svg { transition: transform .1s; }
+.session .open svg { transform: rotate(90deg); }
+.session .line .name { flex: 0 1 auto; max-width: 62%; }
+.session .line { flex: 1; min-width: 0; }
+.session .about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .92em; color: var(--vscode-descriptionForeground); }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--vscode-descriptionForeground); }
+.dot.on { background: var(--vscode-terminal-ansiGreen); border-color: var(--vscode-terminal-ansiGreen); }
+
+/* The kill question takes the place of the card's second line. */
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 3px; white-space: normal; }
+.ask p { flex: 1 1 110px; margin: 0; }
+.ask button, .wide { padding: 2px 10px; border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, rgba(128, 128, 128, .4))); border-radius: 3px; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.ask button:hover, .wide:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.ask .kill { border-color: transparent; background: var(--vscode-statusBarItem-errorBackground, #c72e0f); color: var(--vscode-statusBarItem-errorForeground, #fff); }
+.ask .kill:hover { background: var(--vscode-statusBarItem-errorBackground, #c72e0f); filter: brightness(1.15); }
+.asking .acts, .asking .hit { display: none !important; }
+
+.thumb { flex: none; width: 40px; height: 30px; border-radius: 3px; overflow: hidden; display: grid; place-items: center; background: var(--vscode-editorWidget-background); font-size: .8em; font-weight: 600; color: var(--vscode-descriptionForeground); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+/* Long file names lose their middle, not the end. */
+.file .name { display: flex; }
+.file .name span { white-space: pre; }
+.file .name span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.file .name span:last-child { flex: none; }
+
+.empty { padding: 8px 14px; }
+.empty p { margin: 0 0 8px; }
+.wide { display: block; width: 100%; padding: 5px 10px; margin-bottom: 6px; }
+.empty .wide { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.paste { padding: 4px 12px 0; }
+.paste p { margin: 0 0 6px; color: var(--vscode-descriptionForeground); }
+
+body.vscode-light .icon.dark, body.vscode-high-contrast-light .icon.dark,
+body:not(.vscode-light):not(.vscode-high-contrast-light) .icon.light { display: none; }
+body.vscode-high-contrast .active, body.vscode-high-contrast-light .active { outline: 1px solid var(--vscode-contrastActiveBorder); outline-offset: -1px; }
+@media (prefers-reduced-motion: reduce) { .session .twist svg { transition: none; } }

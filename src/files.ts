@@ -103,16 +103,25 @@ export class FileStore {
   async remember(files: { path: string; name: string }[], now = Date.now()): Promise<void> {
     const paths = new Set(files.map((f) => f.path));
     const old = (await this.read()).filter((r) => !paths.has(r.path));
-    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const temp = `${this.list}.${process.pid}`;
-    await fs.writeFile(temp, JSON.stringify([...files.map((f) => ({ path: f.path, name: f.name, at: now })), ...old].slice(0, MAX_RECENT)), { mode: 0o600 });
-    await fs.rename(temp, this.list);
+    await this.write([...files.map((f) => ({ path: f.path, name: f.name, at: now })), ...old].slice(0, MAX_RECENT));
     // Using a copy again starts its week over.
     for (const p of paths) {
       if (path.dirname(p) === this.dir) {
         await fs.utimes(p, now / 1000, now / 1000).catch(() => undefined);
       }
     }
+  }
+
+  /** Takes a file off the list. The file itself stays. */
+  async forget(file: string): Promise<void> {
+    await this.write((await this.read()).filter((r) => r.path !== file));
+  }
+
+  private async write(list: Recent[]): Promise<void> {
+    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    const temp = `${this.list}.${process.pid}`;
+    await fs.writeFile(temp, JSON.stringify(list), { mode: 0o600 });
+    await fs.rename(temp, this.list);
   }
 
   /** Deletes copies not used for a week. Only plain files directly in our own folder are touched. */

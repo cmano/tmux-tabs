@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, codexState, uniqueLabel, windowName, prune, stateOf, count, describe, typedName, sessionFor } from '../src/layout';
+import { placeOf, fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, codexState, uniqueLabel, windowName, prune, stateOf, count, describe, typedName, sessionFor } from '../src/layout';
 
 const w = (id: string, name: string): WindowRef => ({ id, name });
 
@@ -234,4 +234,13 @@ test('sessionFor finds a folder its own session, and never another folder of the
   assert.deepEqual(find('/x/work/app', at('app', '/home/app'), at('work-app', '/work/app')), ['work-app-2', false]);
   const home = sessionFor('/Users/me', [at('home', '', '/Users/me')], 'home');
   assert.deepEqual([home.name, home.exists], ['home', true]);
+});
+
+test('placeOf names the folder, and the project of a git worktree', () => {
+  const home = '/Users/me';
+  assert.deepEqual(placeOf('/Users/me/code/shop/.claude/worktrees/fix-cart/src', home), { project: 'shop', leaf: 'fix-cart' });
+  assert.deepEqual(placeOf('/Users/me/code/shop/.worktrees/fix', home), { project: 'shop', leaf: 'fix' });
+  assert.deepEqual(placeOf('/Users/me/code/shop', home), { project: '', leaf: 'shop' });
+  assert.deepEqual(placeOf(home, home), { project: '', leaf: '~' });
+  assert.deepEqual(placeOf('/', home), { project: '', leaf: '/' });
 });

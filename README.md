@@ -116,8 +116,8 @@ Restart Claude sessions that were already open.
 
 ### Codex
 
-Copy `hooks/codex-hooks.json` to `~/.codex/hooks.json` (merge it if you already have one). Then run
-`/hooks` in Codex and trust the new hooks. Codex skips them until you do.
+Nothing to set up. The badge comes from the tab title Codex sets, so it stops working if you turn
+that title off in Codex's settings.
 
 ### Antigravity
 

@@ -151,6 +151,21 @@ export function uniqueLabel(name: string, taken: ReadonlySet<string>, current?: 
   return label;
 }
 
+/**
+ * What Codex is doing, read from the title it gives its terminal. Its hooks can't say: they run in a
+ * shared background service that doesn't know which tmux window a session is in.
+ */
+export function codexState(title: string, current: string): string {
+  if (/^\[ [!.] \] Action Required/.test(title)) {
+    return 'waiting';
+  }
+  if (/^[\u2800-\u28ff] /.test(title)) {
+    return 'working'; // a spinner frame
+  }
+  // The spinner has gone: it just finished, or it is still showing that it did.
+  return current === 'working' || current === 'waiting' || current === 'done' ? 'done' : '';
+}
+
 /** The AI tool a pane is running, by its process name, or '' for anything else. */
 export function toolOf(command: string): '' | 'claude' | 'codex' | 'opencode' | 'antigravity' {
   if (isClaude(command)) {

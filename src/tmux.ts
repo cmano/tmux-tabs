@@ -194,6 +194,13 @@ export class Tmux {
     }
   }
 
+  async setState(windowId: string, state: string): Promise<void> {
+    if (!state) {
+      return this.clearState(windowId);
+    }
+    await this.run(['set-option', '-w', '-t', windowId, '@tmuxtabs_state', state]);
+  }
+
   async clearState(windowId: string): Promise<void> {
     await this.run(['set-option', '-w', '-u', '-t', windowId, '@tmuxtabs_state']);
   }

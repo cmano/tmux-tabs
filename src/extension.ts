@@ -14,7 +14,7 @@ import {
   parseSaved,
   resolveWindow,
   toEditorLayout,
-  toolOf,
+  toolOf, codexState,
   uniqueLabel,
   windowName,
 } from './layout';
@@ -172,6 +172,13 @@ const badges: vscode.FileDecorationProvider = {
 async function updateStates(tmux: Tmux, windows: TmuxWindow[]): Promise<void> {
   let changed = false;
   for (const w of windows) {
+    if (toolOf(w.command) === 'codex') {
+      const next = codexState(w.title, w.state ?? '');
+      if (next !== (w.state ?? '')) {
+        await tmux.setState(w.id, next).catch(() => undefined);
+        w.state = next;
+      }
+    }
     let state = toolOf(w.command) !== '' || w.panes > 1 ? (w.state ?? '') : '';
     const tab = tabs.get(w.id);
     const front = vscode.window.tabGroups.activeTabGroup.activeTab?.label;

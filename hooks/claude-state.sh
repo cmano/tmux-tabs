@@ -1,5 +1,5 @@
 #!/bin/sh
-# Hook for Claude Code, Codex, Antigravity and OpenCode: records on the tmux window what the tool is
+# Hook for Claude Code, Antigravity and OpenCode: records on the tmux window what the tool is
 # doing, so its tab can show a badge.
 # Usage: claude-state.sh working|waiting|done|clear [json|stop]
 # The second word is for tools that expect a JSON reply: "stop" lets Antigravity finish. Never fails the tool.

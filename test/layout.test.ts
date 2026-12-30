@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { fromRaw, leaves, toEditorLayout, normalize, resolveWindow, parseSaved, WindowRef, isClaude, toolOf, uniqueLabel, windowName } from '../src/layout';
+import { fromRaw, leaves, toEditorLayout, normalize, resolveWindow, parseSaved, WindowRef, isClaude, toolOf, codexState, uniqueLabel, windowName } from '../src/layout';
 
 const w = (id: string, name: string): WindowRef => ({ id, name });
 
@@ -104,4 +104,13 @@ test('toolOf recognizes the AI tools by process name, and names OpenCode session
   assert.deepEqual(['claude.exe', 'codex', 'opencode', 'antigravity', 'zsh', 'node'].map(toolOf), ['claude', 'codex', 'opencode', 'antigravity', '', '']);
   assert.equal(windowName({ name: 'opencode', title: 'OC | fix the bug' }), 'fix the bug');
   assert.equal(windowName({ name: 'opencode', title: 'OpenCode' }), 'opencode');
+});
+
+test('codexState reads Codex progress from its terminal title', () => {
+  assert.equal(codexState('⠙ myproject', ''), 'working');
+  assert.equal(codexState('[ ! ] Action Required | myproject', 'working'), 'waiting');
+  assert.equal(codexState('[ . ] Action Required | myproject', 'waiting'), 'waiting');
+  assert.equal(codexState('Fix the bug | myproject', 'working'), 'done');
+  assert.equal(codexState('Fix the bug | myproject', 'done'), 'done');
+  assert.equal(codexState('myproject', ''), '');
 });

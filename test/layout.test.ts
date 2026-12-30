@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { fromRaw, leaves, toEditorLayout, normalize, resolveWindow, parseSaved, WindowRef, isClaude, toolOf, codexState, uniqueLabel, windowName } from '../src/layout';
+import { fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, codexState, uniqueLabel, windowName } from '../src/layout';
 
 const w = (id: string, name: string): WindowRef => ({ id, name });
 
@@ -61,14 +61,29 @@ test('toEditorLayout keeps structure and sizes and drops windows', () => {
   });
 });
 
-test('resolveWindow prefers id and falls back to name after a tmux restart', () => {
+test('resolveWindows prefers id and falls back to name', () => {
   const current = [
     { id: '@9', name: 'editor' },
     { id: '@10', name: 'server' },
   ];
-  assert.equal(resolveWindow(w('@10', 'server'), current)?.name, 'server');
-  assert.equal(resolveWindow(w('@1', 'server'), current)?.id, '@10');
-  assert.equal(resolveWindow(w('@1', 'gone'), current), undefined);
+  const ids = (refs: WindowRef[], same?: boolean) => refs.map((r) => resolveWindows(refs, current, same).get(r)?.id);
+  assert.deepEqual(ids([w('@10', 'renamed since')]), ['@10']);
+  assert.deepEqual(ids([w('@1', 'server'), w('@2', 'gone')]), ['@10', undefined]);
+  // The window an id belongs to is not given to an earlier entry with the same name.
+  assert.deepEqual(ids([w('@1', 'server'), w('@10', 'server')]), [undefined, '@10']);
+});
+
+test('resolveWindows goes by name after a tmux restart, when the same ids mean other windows', () => {
+  const saved = [w('@0', 'editor'), w('@3', 'zsh'), w('@1', 'logs'), w('@2', 'zsh')];
+  const current = [w('@0', 'logs'), w('@1', 'editor'), w('@2', 'zsh'), w('@3', 'zsh')];
+  const found = resolveWindows(saved, current, false);
+  assert.deepEqual(saved.map((r) => found.get(r)?.name), ['editor', 'zsh', 'logs', 'zsh']);
+  assert.equal(new Set(found.values()).size, 4);
+});
+
+test('isShell knows a plain prompt from a running program', () => {
+  assert.ok(['zsh', '-zsh', 'bash', 'sh', 'fish'].every(isShell));
+  assert.ok(!['claude.exe', 'agy', 'codex', 'ssh', 'node'].some(isShell));
 });
 
 test('parseSaved accepts a valid file and rejects anything else', () => {

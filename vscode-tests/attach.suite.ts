@@ -95,7 +95,7 @@ suite('tmuxtabs in VS Code', function () {
     logs.show(false);
     await sleep(500);
     await tmux.run(['select-pane', '-t', `${SESSION}:editor`, '-T', '\u2733 renamed']);
-    assert.ok(await until(() => plain(editor.name) === 'renamed'), `tab not renamed: ${JSON.stringify(tabs())}`);
+    assert.ok(await until(() => plain(editor.name) === 'renamed', 20000), `tab not renamed: ${JSON.stringify(tabs())}`);
     await sleep(500);
     assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label.replace(/\u2063/g, ''), 'logs', 'the front tab changed');
     assert.ok(tabs().includes('logs'), 'the wrong terminal was renamed');
@@ -283,5 +283,78 @@ suite('tmuxtabs in VS Code', function () {
 
     await tmux.setName(target.id, 'my own name');
     assert.ok(await until(() => tabs().includes('my own name')), JSON.stringify(tabs()));
+  });
+
+  const FIX = 'vsfix';
+  const layoutOf = (name: string) => JSON.parse(fs.readFileSync(path.join(STATE_DIR, `${name}.json`), 'utf8'));
+
+  test('attaching twice at the same moment opens each window once', async () => {
+    await tmux.run(['new-session', '-d', '-s', FIX, '-n', 'one', '/bin/sh']);
+    await tmux.newWindow(FIX, 'two');
+    await Promise.all([1, 2].map(() => vscode.commands.executeCommand('tmuxtabs.attach', FIX)));
+    await sleep(3000);
+    assert.deepEqual(tabs().sort(), ['one', 'two']);
+    assert.equal((await tmux.listSessions()).filter((s) => /^tmuxtabs-/.test(s)).length, 2, 'extra views');
+  });
+
+  test('a window killed while attaching does not stop the rest from opening', async () => {
+    await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    for (const name of ['three', 'four', 'five']) {
+      await tmux.newWindow(FIX, name);
+    }
+    const attaching = vscode.commands.executeCommand('tmuxtabs.attach', FIX);
+    await until(() => tabs().length > 0);
+    await tmux.run(['kill-window', '-t', `=${FIX}:five`]);
+    await attaching;
+    assert.ok(await until(() => tabs().length === 4 && !tabs().includes('five')), JSON.stringify(tabs()));
+  });
+
+  test('a window made elsewhere opens behind the current tab, next to a hidden one of the same name', async () => {
+    vscode.window.terminals.find((t) => plain(t.name) === 'four')!.dispose();
+    await sleep(3500);
+    vscode.window.terminals.find((t) => plain(t.name) === 'two')!.show(false);
+    await sleep(500);
+    await tmux.newWindow(FIX, 'four');
+    assert.ok(await until(() => tabs().includes('four')), 'the new window was taken for the hidden one');
+    await sleep(1500);
+    assert.equal(tabs().filter((n) => n === 'four').length, 1);
+    assert.equal(plain(vscode.window.tabGroups.activeTabGroup.activeTab!.label), 'two', 'the front tab changed');
+    assert.equal(plain(vscode.window.activeTerminal!.name), 'two', 'the keyboard moved');
+  });
+
+  test('a state left behind by a tool that quit is cleared', async () => {
+    const w = (await tmux.listWindows(FIX)).find((x) => x.name === 'one')!;
+    await tmux.setState(w.id, 'working');
+    await sleep(7000);
+    assert.equal((await tmux.listWindows(FIX)).find((x) => x.id === w.id)!.state, '');
+  });
+
+  test('a session ended outside VS Code keeps its windows running', async () => {
+    const before = (await tmux.listWindows(FIX)).map((w) => w.id);
+    await tmux.run(['kill-session', '-t', `=${FIX}`]);
+    await sleep(4000);
+    assert.deepEqual((await tmux.listWindows(FIX)).map((w) => w.id), before);
+    await vscode.commands.executeCommand('tmuxtabs.detachAll');
+    assert.deepEqual((await tmux.listWindows(FIX)).map((w) => w.id), before, 'closing the tabs stopped them');
+  });
+
+  test('after tmux restarts, the layout is kept and windows return to their places by name', async () => {
+    await vscode.commands.executeCommand('tmuxtabs.attach', FIX);
+    await sleep(4000);
+    const order = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => plain(t.label)));
+    const before = order();
+    const saved = JSON.stringify(layoutOf(FIX).root);
+    await tmux.run(['kill-server']);
+    await sleep(5000);
+    assert.equal(tabs().length, 0, JSON.stringify(tabs()));
+    assert.equal(JSON.stringify(layoutOf(FIX).root), saved, 'the layout was overwritten');
+    const names = [...before].reverse(); // so the same ids now belong to other names
+    await tmux.run(['new-session', '-d', '-s', FIX, '-n', names[0], '/bin/sh']);
+    for (const name of names.slice(1)) {
+      await tmux.run(['new-window', '-d', '-t', `=${FIX}:`, '-n', name, '/bin/sh']);
+    }
+    assert.ok(await until(() => tabs().length === before.length, 15000), JSON.stringify(tabs()));
+    await sleep(3000);
+    assert.deepEqual(order(), before);
   });
 });

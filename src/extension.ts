@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { Tmux, TmuxWindow, findTmux } from './tmux';
+import { Tmux, TmuxWindow, findTmux, isGone } from './tmux';
 import {
   LayoutNode,
   RawNode,
@@ -12,9 +12,9 @@ import {
   leaves,
   normalize,
   parseSaved,
-  resolveWindow,
+  resolveWindows,
   toEditorLayout,
-  toolOf, codexState,
+  toolOf, codexState, isShell,
   uniqueLabel,
   windowName,
 } from './layout';
@@ -42,8 +42,23 @@ let ready = false;
 let shuttingDown = false;
 let lastSaved = '';
 let counter = 0;
-let syncing = false;
 let renaming = false;
+/** The tmux server our window ids belong to. */
+let server = '';
+/** The session can't be found: ended, or tmux stopped. Nothing is saved until it is back. */
+let gone = false;
+/** When a tab was first seen without its editor tab, or 0. */
+let missingSince = 0;
+
+/** Changes to the tabs run one at a time, or two of them can each open a tab for the same window. */
+let queue: Promise<unknown> = Promise.resolve();
+let busy = 0;
+function locked<T>(work: () => Promise<T>): Promise<T> {
+  busy++;
+  const run = queue.then(work).finally(() => busy--);
+  queue = run.catch(() => undefined);
+  return run;
+}
 /** Closed tabs waiting to be counted as hidden. Keyed by window id. */
 const pendingHide = new Map<string, NodeJS.Timeout>();
 const HIDE_DELAY_MS = 1500;
@@ -75,7 +90,7 @@ function readSaved(name: string): SavedLayout | undefined {
 function writeSaved(saved: SavedLayout): void {
   const file = layoutPath(saved.session);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${process.pid}.tmp`; // another VS Code window may be saving too
   fs.writeFileSync(tmp, JSON.stringify(saved, null, 2));
   fs.renameSync(tmp, file);
 }
@@ -143,6 +158,8 @@ const owners = new Map<number, string>(); // terminal number -> window id
 let expecting: string | undefined;
 let highest = 0;
 const states = new Map<string, string>(); // window id -> working, waiting or done
+/** Windows with a state but back at a shell on the last pass. */
+const leftover = new Set<string>();
 const badgesChanged = new vscode.EventEmitter<undefined>();
 const MARKS: Record<string, [string, string, string]> = {
   working: ['\u25cf', 'charts.blue', 'Claude is working'],
@@ -172,6 +189,15 @@ const badges: vscode.FileDecorationProvider = {
 async function updateStates(tmux: Tmux, windows: TmuxWindow[]): Promise<void> {
   let changed = false;
   for (const w of windows) {
+    // A tool that quit without clearing its state would hand it to the next one started here.
+    if (!w.state || w.panes > 1 || !isShell(w.command)) {
+      leftover.delete(w.id);
+    } else if (leftover.has(w.id)) {
+      await tmux.clearState(w.id).catch(() => undefined);
+      w.state = '';
+    } else {
+      leftover.add(w.id);
+    }
     if (toolOf(w.command) === 'codex') {
       const next = codexState(w.title, w.state ?? '');
       if (next !== (w.state ?? '')) {
@@ -196,16 +222,19 @@ async function updateStates(tmux: Tmux, windows: TmuxWindow[]): Promise<void> {
   }
 }
 
-async function createTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number): Promise<Tab> {
+async function createTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number, preserveFocus = false): Promise<Tab> {
   expecting = w.id;
-  const tab = await makeTab(tmux, w, viewColumn);
+  const tab = await makeTab(tmux, w, viewColumn, preserveFocus).catch((e) => {
+    expecting = undefined;
+    throw e;
+  });
   for (let i = 0; i < 40 && expecting === w.id; i++) {
     await pause(25);
   }
   return tab;
 }
 
-async function makeTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number): Promise<Tab> {
+async function makeTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number, preserveFocus = false): Promise<Tab> {
   // A view name unique to this process, so it never collides with an old view.
   const view = `tmuxtabs-${process.pid}-${++counter}`;
   await tmux.createView(session!, view, w.id);
@@ -220,22 +249,44 @@ async function makeTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number): Promise<
     shellPath: tmux.binary,
     shellArgs: tmux.attachArgs(view),
     cwd: vscode.workspace.workspaceFolders?.[0]?.uri,
-    location: { viewColumn: viewColumn ?? vscode.ViewColumn.Active },
+    location: { viewColumn: viewColumn ?? vscode.ViewColumn.Active, preserveFocus },
   });
   return { label, terminal, view, ref: { id: w.id, name: w.name }, tool };
 }
 
-/** Opens one editor tab that shows window `w` of the current session. */
-async function openTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number): Promise<void> {
-  if (tabs.has(w.id)) {
+/**
+ * Opens one editor tab that shows window `w` of the current session. Call it only inside `locked`.
+ * To open tabs without `focus`, wrap the call in `behind`.
+ */
+async function openTab(tmux: Tmux, w: TmuxWindow, viewColumn?: number, focus = true): Promise<void> {
+  if (!session || tabs.has(w.id)) {
     return; // already open: attaching twice must not make a second tab
   }
-  if (!session || tabs.has(w.id)) {
+  const tab = await createTab(tmux, w, viewColumn, !focus);
+  tabs.set(w.id, tab);
+  if (focus) {
+    tab.terminal.show(false);
+  }
+}
+
+/**
+ * Opens tabs behind the one in front, which keeps the keyboard. VS Code always puts a new terminal
+ * in front, so this brings back what was covered: once, at the end, or the tabs would come out in
+ * reverse order.
+ */
+async function behind(open: () => Promise<void>): Promise<void> {
+  const group = vscode.window.tabGroups.activeTabGroup;
+  const front = group.activeTab;
+  const count = tabs.size;
+  await open();
+  if (tabs.size === count) {
     return;
   }
-  const tab = await createTab(tmux, w, viewColumn);
-  tabs.set(w.id, tab);
-  tab.terminal.show(false);
+  await until(() => front === undefined || group.activeTab !== front);
+  const index = front && group.isActive && group.activeTab !== front ? group.tabs.indexOf(front) : -1;
+  if (index >= 0) {
+    await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index);
+  }
 }
 
 const GROUP_NAMES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
@@ -243,7 +294,8 @@ const GROUP_NAMES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Se
 /**
  * Gives a window's tab the right icon. VS Code cannot change the icon of an open terminal, so
  * this opens a new one in the same group and position, then closes the old one. tmux keeps
- * everything running. Like renaming, it waits while a file is in front in that group.
+ * everything running. Like renaming, it waits while a file is in front in that group. The keyboard
+ * stays where it was.
  */
 async function replaceTab(tmux: Tmux, w: TmuxWindow): Promise<void> {
   const old = tabs.get(w.id);
@@ -262,18 +314,27 @@ async function replaceTab(tmux: Tmux, w: TmuxWindow): Promise<void> {
   }
   const position = group.tabs.findIndex((t) => t.label === old.label) + 1;
   const focused = vscode.window.tabGroups.activeTabGroup.viewColumn;
+  const hadFocus = group.isActive;
   renaming = true;
   try {
+    // VS Code opens a new tab to the right of the one in front, so bring the old one there first.
+    if (previous) {
+      old.terminal.show(true);
+      await until(() => group.activeTab?.label === old.label);
+    }
     // New before old, so a group with one tab is never emptied and closed by VS Code.
-    const tab = await createTab(tmux, w, group.viewColumn);
+    const tab = await createTab(tmux, w, group.viewColumn, previous !== undefined || !hadFocus);
     tabs.set(w.id, tab); // the old terminal closing is now not a user closing a window
     old.terminal.dispose();
     await tmux.killView(old.view).catch(() => undefined);
+    (previous ?? tab).terminal.show(!hadFocus);
     await pause(200);
-    tab.terminal.show(false);
-    for (let i = 0; i < 20 && vscode.window.activeTerminal !== tab.terminal; i++) {
-      await pause(25);
+    if (group.tabs.findIndex((t) => t.label === tab.label) + 1 === position) {
+      return;
     }
+    // The user has new tabs open somewhere else. Only the current tab can be moved.
+    tab.terminal.show(false);
+    await until(() => vscode.window.activeTerminal === tab.terminal);
     if (vscode.window.activeTerminal === tab.terminal) {
       await vscode.commands.executeCommand('moveActiveEditor', { to: 'position', by: 'tab', value: position });
       await pause(100);
@@ -308,23 +369,49 @@ async function currentLayout(): Promise<{ root: LayoutNode } | undefined> {
 
 async function saveLayout(): Promise<void> {
   // Pending closes mean the layout is mid-change, so an empty group could be saved by mistake.
-  if (!session || !ready || shuttingDown || renaming || pendingHide.size > 0) {
+  const unsettled = () => !session || !ready || shuttingDown || renaming || gone || pendingHide.size > 0;
+  if (unsettled()) {
     return;
   }
+  const name = session;
   const current = await currentLayout();
-  if (!current) {
+  // Asking VS Code takes a moment, longer over SSH, and things may have changed meanwhile.
+  if (!current || unsettled() || !name || session !== name) {
     return;
   }
-  const key = JSON.stringify([current.root, hidden]);
-  if (key === lastSaved) {
+  // An editor tab goes before VS Code says its terminal closed. Give that a moment to arrive.
+  if (leaves(current.root).flatMap((g) => g.windows ?? []).length < tabs.size) {
+    missingSince ||= Date.now();
+    if (Date.now() - missingSince < 5000) {
+      return;
+    }
+  } else {
+    missingSince = 0;
+  }
+  const key = JSON.stringify([current.root, hidden, server]);
+  if (key === lastSaved || savedElsewhere(name)) {
     return;
   }
   lastSaved = key;
-  writeSaved({ version: 1, session, root: current.root, hidden, savedAt: new Date().toISOString() });
+  writeSaved({ version: 1, session: name, root: current.root, hidden, server, owner: process.pid, savedAt: new Date().toISOString() });
+}
+
+/** With the session open in two VS Code windows, the one in the background leaves the other's layout alone. */
+function savedElsewhere(name: string): boolean {
+  const owner = readSaved(name)?.owner;
+  if (!owner || owner === process.pid || vscode.window.state.focused) {
+    return false;
+  }
+  try {
+    process.kill(owner, 0); // only asks whether it is running
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Opens the windows of the session in their saved places. Hidden windows stay closed. */
-async function restore(tmux: Tmux): Promise<void> {
+async function restore(tmux: Tmux, focus = true): Promise<void> {
   if (!session) {
     return;
   }
@@ -334,9 +421,12 @@ async function restore(tmux: Tmux): Promise<void> {
   // stays closed only until the next attach, or closing them all would leave nothing to show.
   hidden = [];
 
+  // One that fails, because its window has just closed say, must not stop the rest.
+  const open = (w: TmuxWindow, column?: number) => openTab(tmux, w, column, focus).catch(() => undefined);
+
   if (!saved) {
     for (const w of windows) {
-      await openTab(tmux, w);
+      await open(w);
     }
     return;
   }
@@ -352,21 +442,20 @@ async function restore(tmux: Tmux): Promise<void> {
 
   const placed = new Set<string>();
   const groups = leaves(saved.root);
+  const found = resolveWindows(groups.flatMap((g) => g.windows ?? []), windows, !saved.server || saved.server === server);
   for (let i = 0; i < groups.length; i++) {
     for (const ref of groups[i].windows ?? []) {
-      const w = resolveWindow(ref, windows);
-      if (!w || placed.has(w.id)) {
-        continue;
+      const w = found.get(ref);
+      if (w) {
+        placed.add(w.id);
+        await open(w, i + 1);
       }
-      placed.add(w.id);
-      await openTab(tmux, w, i + 1);
     }
   }
   // Windows that are new since the layout was saved open in the active group.
   for (const w of windows) {
     if (!placed.has(w.id)) {
-      placed.add(w.id);
-      await openTab(tmux, w);
+      await open(w);
     }
   }
 }
@@ -387,17 +476,100 @@ async function attach(named?: unknown): Promise<void> {
       return;
     }
   }
-  if (session && session !== pick) {
-    await detachAll();
+  const name = pick;
+  await locked(async () => {
+    await tmux.listWindows(name); // fails here, before anything changes, if the session has ended
+    if (session && session !== name) {
+      await detach();
+    }
+    session = name;
+    ready = false;
+    try {
+      const now = await tmux.server();
+      if (now !== server) {
+        forget();
+        server = now;
+      }
+      await tmux.cleanupViews(new Set([...tabs.values()].map((t) => t.view)));
+      await vscode.commands.executeCommand('setContext', 'tmuxtabs.attached', true);
+      await restore(tmux);
+    } finally {
+      ready = true;
+      gone = false;
+    }
+    lastSaved = '';
+    await saveLayout();
+  });
+}
+
+/** tmux has restarted: the old tabs are dead, and its window ids now mean other windows. */
+function forget(): void {
+  const old = [...tabs.values()];
+  tabs.clear();
+  old.forEach((tab) => tab.terminal.dispose());
+  for (const known of [pendingName, wrongIcon, owners, states, leftover]) {
+    known.clear();
   }
-  session = pick;
-  ready = false;
-  await tmux.cleanupViews(new Set([...tabs.values()].map((t) => t.view)));
-  await vscode.commands.executeCommand('setContext', 'tmuxtabs.attached', true);
-  await restore(tmux);
-  ready = true;
-  lastSaved = '';
-  await saveLayout();
+  hidden = [];
+}
+
+/**
+ * The session's windows, or undefined when they can't be had. If the session was ended outside
+ * VS Code while tabs were open, its windows would run on unseen and stop with the last tab, so
+ * it is started again. If it was renamed, the new name is taken up. `closing` is the view of a
+ * tab that has just closed.
+ */
+async function look(tmux: Tmux, closing?: string): Promise<TmuxWindow[] | undefined> {
+  try {
+    if ((await tmux.server()) === server) {
+      return await tmux.listWindows(session!);
+    }
+    gone = true;
+  } catch (e) {
+    if (!isGone(e) || !session) {
+      return undefined; // Some passing trouble. Leave the tabs alone for now.
+    }
+    gone = true;
+    for (const view of [...[...tabs.values()].map((t) => t.view), ...(closing ? [closing] : [])]) {
+      const kept = await tmux.keepSession(view, session).catch(() => undefined);
+      if (!kept) {
+        continue;
+      }
+      session = kept.name;
+      gone = false;
+      if (kept.revived) {
+        void vscode.window.showWarningMessage(
+          `tmux Tabs: session "${kept.name}" was ended outside VS Code, but its windows were still open here, so it was started again. To stop them, use the trash icon in the panel.`
+        );
+      }
+      return tmux.listWindows(kept.name).catch(() => undefined);
+    }
+  }
+  return undefined;
+}
+
+/** After the session was gone: if it is running again, opens its windows where they were. */
+async function comeBack(tmux: Tmux): Promise<void> {
+  let now: string;
+  try {
+    now = await tmux.server();
+    await tmux.listWindows(session!);
+  } catch {
+    return; // still gone
+  }
+  if (now !== server) {
+    forget();
+    server = now;
+  }
+  if (tabs.size === 0) {
+    ready = false;
+    try {
+      await behind(() => restore(tmux, false));
+    } finally {
+      ready = true;
+    }
+  }
+  gone = false;
 }
 
 async function newWindow(): Promise<void> {
@@ -405,12 +577,10 @@ async function newWindow(): Promise<void> {
     await attach();
     return;
   }
-  // Hold off the sync pass, or it can open a second tab for the window while this one is opening.
-  while (syncing) {
-    await pause(50);
-  }
-  syncing = true;
-  try {
+  await locked(async () => {
+    if (!session) {
+      return;
+    }
     const tmux = makeTmux();
     // With no folder open, tmux would start the shell in "/", so fall back to the home folder.
     const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
@@ -426,12 +596,17 @@ async function newWindow(): Promise<void> {
       tabs.get(id)?.terminal.show(false);
       await saveLayout();
     }
-  } finally {
-    syncing = false;
-  }
+  });
 }
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Waits up to half a second for VS Code to catch up. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 20 && !done(); i++) {
+    await pause(25);
+  }
+}
 
 /**
  * Renames the tab of one window. VS Code can only rename the active terminal, so this shows it
@@ -461,13 +636,13 @@ async function renameTab(id: string, label: string): Promise<void> {
     if (previous || vscode.window.activeTerminal !== tab.terminal) {
       tab.terminal.show(true);
     }
-    for (let i = 0; i < 20 && vscode.window.activeTerminal !== tab.terminal; i++) {
-      await pause(25);
-    }
+    await until(() => vscode.window.activeTerminal === tab.terminal);
     // Never run the command unless the right terminal is active, or another one gets this name.
     if (vscode.window.activeTerminal === tab.terminal) {
       await vscode.commands.executeCommand('workbench.action.terminal.renameWithArg', { name: label });
-      tab.label = label;
+      // Take the new name only once it shows, so a rename that did not happen is tried again.
+      await until(() => tab.terminal.name === label);
+      tab.label = tab.terminal.name;
       await pause(100);
     }
     previous?.terminal.show(!hadFocus);
@@ -480,18 +655,18 @@ async function renameTab(id: string, label: string): Promise<void> {
  * Keeps tabs in step with tmux. A window killed outside VS Code loses its tab. A window
  * created outside VS Code gets one. Windows the user closed stay hidden until "Show hidden window".
  */
-async function syncWindows(): Promise<void> {
-  if (!session || !ready || shuttingDown || syncing) {
-    return;
-  }
-  syncing = true;
-  try {
+function syncWindows(): Promise<void> {
+  return locked(async () => {
+    if (!session || !ready || shuttingDown) {
+      return;
+    }
     const tmux = makeTmux();
-    let windows: TmuxWindow[];
-    try {
-      windows = await tmux.listWindows(session);
-    } catch {
-      return; // The session is gone or tmux is unreachable. Leave the tabs alone for now.
+    const windows = await look(tmux);
+    if (gone) {
+      return comeBack(tmux);
+    }
+    if (!windows) {
+      return;
     }
     const live = new Set(windows.map((w) => w.id));
 
@@ -502,10 +677,9 @@ async function syncWindows(): Promise<void> {
         await tmux.killView(tab.view).catch(() => undefined);
       }
     }
-    hidden = hidden.filter((h) => resolveWindow(h, windows) !== undefined);
+    hidden = hidden.filter((h) => live.has(h.id));
 
-    // tmux keys (next window, new window) or a window closing can move a tab's view elsewhere.
-    // Put it back, so a tab always shows the window it is named after.
+    // tmux keeps each view on its own window (see createView). This catches any that got away.
     const showing = await tmux.currentWindows().catch(() => new Map<string, string>());
     for (const [id, tab] of tabs) {
       const now = showing.get(tab.view);
@@ -514,16 +688,19 @@ async function syncWindows(): Promise<void> {
       }
     }
 
-    for (const w of windows) {
-      const known = tabs.has(w.id) || pendingHide.has(w.id) || hidden.some((h) => resolveWindow(h, [w]));
-      if (!known) {
-        await openTab(tmux, w);
+    await behind(async () => {
+      for (const w of windows) {
+        const known = tabs.has(w.id) || pendingHide.has(w.id) || hidden.some((h) => h.id === w.id);
+        if (!known) {
+          await openTab(tmux, w, undefined, false).catch(() => undefined); // it may have closed since
+        }
       }
-    }
+    });
     for (const w of windows) {
       const tab = tabs.get(w.id);
       if (tab) {
         tab.ref.name = w.name; // restore finds windows by name after a tmux restart
+        tab.label = tab.terminal.name || tab.label; // a slow rename, or one made with VS Code's own command
         const label = labelFor(w);
         if (tab.label === label) {
           pendingName.delete(w.id);
@@ -543,9 +720,7 @@ async function syncWindows(): Promise<void> {
     }
     await updateStates(tmux, windows);
     await saveLayout();
-  } finally {
-    syncing = false;
-  }
+  });
 }
 
 async function killWindow(): Promise<void> {
@@ -564,29 +739,54 @@ async function killWindow(): Promise<void> {
   if (!pick) {
     return;
   }
+  await confirmKill(pick.id, pick.label);
+}
+
+/** Kills a window after asking, unless tmux restarted meanwhile: the id would then be another window's. */
+async function confirmKill(id: string, name: string): Promise<void> {
+  const tmux = makeTmux();
+  const asked = server || (await tmux.server());
   const answer = await vscode.window.showWarningMessage(
-    `Kill tmux window "${pick.label}"? Anything running in it will stop.`,
+    `Kill tmux window "${name}"? Anything running in it will stop.`,
     { modal: true },
     'Kill'
   );
   if (answer !== 'Kill') {
     return;
   }
-  await makeTmux().killWindow(pick.id);
+  if ((await tmux.server()) === asked) {
+    await tmux.killWindow(id);
+  } else {
+    void vscode.window.showWarningMessage('tmux Tabs: tmux has restarted since. Nothing was killed.');
+  }
   await syncWindows();
 }
 
 type TabContext = { groupId?: number; editorIndex?: number };
 
 /**
- * The window whose tab was right-clicked. VS Code does not say which terminal that is, and a
- * terminal tab's address does not carry its name. Its own "pin" command does act on exactly the
- * clicked tab, so pin it, see which tab became pinned, and unpin it again.
+ * The window whose tab was right-clicked. VS Code gives the terminal's number and the tab's
+ * position, but not its group. When the window we have for that number is at that position, that is it.
+ * Otherwise use VS Code's own "pin" command, which does act on exactly the clicked tab: pin it, see
+ * which tab became pinned, and unpin it again. That leaves the tab first in its group.
  */
 async function clickedTab(resource?: vscode.Uri, context?: TabContext): Promise<[string, Tab] | 'other' | undefined> {
   // Without a position, "pin" would act on whatever tab is current: the wrong one.
   if (context?.editorIndex === undefined) {
     return undefined;
+  }
+  const at = context.editorIndex;
+  const id = resource?.scheme === 'vscode-terminal' ? owners.get(Number(resource.path.split('/').pop())) : undefined;
+  const tab = id && tabs.get(id);
+  const there = vscode.window.tabGroups.all.flatMap((g) => g.tabs[at]?.label ?? []);
+  if (id && tab && there.includes(tab.label)) {
+    return [id, tab];
+  }
+  if (![...tabs.values()].some((t) => there.includes(t.label))) {
+    return 'other';
+  }
+  if (there.length === 1) {
+    return [...tabs.entries()].find(([, t]) => t.label === there[0]); // only one group is that long
   }
   const pinned = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => t.isPinned));
   const before = new Set(pinned().map((t) => t.label));
@@ -617,7 +817,7 @@ function notMatched(found: 'other' | undefined): void {
 
 /** Right-click "Detach": closes the tab, which hides the window and leaves it running. */
 async function tabDetach(resource?: vscode.Uri, context?: TabContext): Promise<void> {
-  const found = await clickedTab(resource, context);
+  const found = await locked(() => clickedTab(resource, context));
   if (!found || found === 'other') {
     return notMatched(found);
   }
@@ -626,20 +826,12 @@ async function tabDetach(resource?: vscode.Uri, context?: TabContext): Promise<v
 
 /** Right-click "Kill window", after confirming. */
 async function tabKill(resource?: vscode.Uri, context?: TabContext): Promise<void> {
-  const found = await clickedTab(resource, context);
+  const found = await locked(() => clickedTab(resource, context));
   if (!found || found === 'other') {
     return notMatched(found);
   }
   const [id, tab] = found;
-  const answer = await vscode.window.showWarningMessage(
-    `Kill tmux window "${tab.label}"? Anything running in it will stop.`,
-    { modal: true },
-    'Kill'
-  );
-  if (answer === 'Kill') {
-    await makeTmux().killWindow(id);
-    await syncWindows();
-  }
+  await confirmKill(id, tab.label);
 }
 
 async function askName(windowId: string): Promise<void> {
@@ -657,7 +849,7 @@ async function askName(windowId: string): Promise<void> {
 
 /** Right-click "Rename". */
 async function tabRename(resource?: vscode.Uri, context?: TabContext): Promise<void> {
-  const found = await clickedTab(resource, context);
+  const found = await locked(() => clickedTab(resource, context));
   if (!found || found === 'other') {
     return notMatched(found);
   }
@@ -672,17 +864,22 @@ async function treeRename(node?: Node): Promise<void> {
 }
 
 /** Closes every tab and leaves the session. The layout is saved first, so attaching again restores it. */
-async function detachAll(): Promise<void> {
+function detachAll(): Promise<void> {
+  return locked(detach);
+}
+
+/** Call it only inside `locked`. */
+async function detach(): Promise<void> {
   if (!session) {
     return;
   }
-  while (syncing) {
-    await pause(50);
-  }
+  const tmux = makeTmux();
+  await look(tmux); // keeps a session that was ended elsewhere from stopping with its last tab
   await saveLayout();
   ready = false;
   session = undefined;
-  const tmux = makeTmux();
+  gone = false;
+  server = '';
   for (const [id, tab] of [...tabs.entries()]) {
     tabs.delete(id);
     tab.terminal.dispose();
@@ -702,7 +899,7 @@ async function newSession(): Promise<void> {
   if (!(await tmux.userSessions()).includes(name)) {
     const shell = path.basename(process.env.SHELL || 'zsh');
     await tmux.run(['new-session', '-d', '-s', name, '-n', shell, '-c', folder ?? os.homedir()]);
-    await tmux.run(['set-option', '-w', '-t', `${name}:`, 'automatic-rename', 'on']);
+    await tmux.run(['set-option', '-w', '-t', `=${name}:`, 'automatic-rename', 'on']);
   }
   await attach(name);
 }
@@ -789,11 +986,10 @@ async function showWindow(id: string, of?: string): Promise<void> {
   if (!session) {
     return;
   }
-  while (syncing) {
-    await pause(50);
-  }
-  syncing = true;
-  try {
+  await locked(async () => {
+    if (!session) {
+      return;
+    }
     const tmux = makeTmux();
     const w = (await tmux.listWindows(session)).find((x) => x.id === id);
     if (w) {
@@ -801,9 +997,7 @@ async function showWindow(id: string, of?: string): Promise<void> {
       await openTab(tmux, w);
       await saveLayout();
     }
-  } finally {
-    syncing = false;
-  }
+  });
 }
 
 /** The panel's trash button, after confirming. */
@@ -811,26 +1005,19 @@ async function treeKill(node?: Node): Promise<void> {
   if (!node) {
     return;
   }
-  const tmux = makeTmux();
-  let question: string;
   if (node.kind === 'window') {
-    question = `Kill tmux window "${windowName(node.window)}"? Anything running in it will stop.`;
-  } else {
-    const windows = await tmux.listWindows(node.name);
-    question = `Kill the whole tmux session "${node.name}"? Its ${windows.length} window(s) and everything running in them will stop: ${windows.map(windowName).join(', ')}`;
+    return confirmKill(node.window.id, windowName(node.window));
   }
+  const tmux = makeTmux();
+  const windows = await tmux.listWindows(node.name);
+  const question = `Kill the whole tmux session "${node.name}"? Its ${windows.length} window(s) and everything running in them will stop: ${windows.map(windowName).join(', ')}`;
   if ((await vscode.window.showWarningMessage(question, { modal: true }, 'Kill')) !== 'Kill') {
     return;
   }
-  if (node.kind === 'window') {
-    await tmux.killWindow(node.window.id);
-    await syncWindows();
-  } else {
-    if (node.name === session) {
-      await detachAll();
-    }
-    await tmux.killSession(node.name);
+  if (node.name === session) {
+    await detachAll();
   }
+  await tmux.killSession(node.name);
 }
 
 /** Turns each pane of the active window into its own window, so VS Code can arrange them as tabs. */
@@ -856,7 +1043,7 @@ async function showHidden(): Promise<void> {
   }
   const tmux = makeTmux();
   const windows = await tmux.listWindows(session);
-  const closed = windows.filter((w) => !tabs.has(w.id) && hidden.some((h) => resolveWindow(h, [w])));
+  const closed = windows.filter((w) => !tabs.has(w.id) && hidden.some((h) => h.id === w.id));
   if (closed.length === 0) {
     vscode.window.showInformationMessage('tmux Tabs: no hidden windows.');
     return;
@@ -868,9 +1055,7 @@ async function showHidden(): Promise<void> {
   if (!pick) {
     return;
   }
-  hidden = hidden.filter((h) => resolveWindow(h, [pick.w]) === undefined);
-  await openTab(tmux, pick.w);
-  await saveLayout();
+  await showWindow(pick.w.id);
 }
 
 export function activate(context: vscode.ExtensionContext): { tree: vscode.TreeDataProvider<Node>; badges: vscode.FileDecorationProvider; owners: Map<number, string> } {
@@ -904,13 +1089,22 @@ export function activate(context: vscode.ExtensionContext): { tree: vscode.TreeD
         // A reload closes every terminal first, then stops this host within moments.
         // Wait before counting this as the user hiding the window: if the host stops
         // first, the timer never fires and nothing is hidden.
-        const timer = setTimeout(async () => {
-          pendingHide.delete(id);
+        const [of, on] = [session, server];
+        const timer = setTimeout(() => void locked(async () => {
+          const tmux = makeTmux();
+          // The tab also closes when its window ends or tmux stops. Neither is the user hiding it.
+          const windows = of && of === session && on === server ? await look(tmux, tab.view) : [];
+          if (pendingHide.get(id) === timer) {
+            pendingHide.delete(id);
+          }
           // Closing a tab only detaches. The window keeps running and goes to the hidden list.
-          hidden = [...hidden.filter((h) => h.id !== id), tab.ref];
-          await makeTmux().killView(tab.view).catch(() => undefined);
+          const running = windows ? windows.some((w) => w.id === id) : !gone;
+          if (running && !tabs.has(id)) {
+            hidden = [...hidden.filter((h) => h.id !== id), tab.ref];
+          }
+          await tmux.killView(tab.view).catch(() => undefined);
           await saveLayout();
-        }, HIDE_DELAY_MS);
+        }).catch(() => undefined), HIDE_DELAY_MS);
         pendingHide.set(id, timer);
       }
     }),
@@ -926,7 +1120,11 @@ export function activate(context: vscode.ExtensionContext): { tree: vscode.TreeD
   }, 2000);
   context.subscriptions.push(view, { dispose: () => clearInterval(treeTimer) });
   const timer = setInterval(() => void saveLayout(), 3000);
-  const syncTimer = setInterval(() => void syncWindows(), 2000);
+  const syncTimer = setInterval(() => {
+    if (busy === 0) {
+      void syncWindows().catch(() => undefined);
+    }
+  }, 2000);
   context.subscriptions.push({ dispose: () => clearInterval(syncTimer) });
   return { tree, badges, owners };
 }
@@ -943,6 +1141,9 @@ export async function deactivate(): Promise<void> {
   // and an unknown leftover would duplicate every tab on attach.
   // Closing an attach client does not touch the tmux window, which keeps running.
   const tmux = makeTmux();
+  if (tabs.size > 0) {
+    await look(tmux); // keeps a session that was ended elsewhere from stopping with its last tab
+  }
   for (const tab of tabs.values()) {
     tab.terminal.dispose();
     await tmux.killView(tab.view).catch(() => undefined);

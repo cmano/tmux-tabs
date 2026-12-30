@@ -21,6 +21,8 @@ export interface SavedLayout {
   session: string;
   root: LayoutNode;
   hidden: WindowRef[];
+  server?: string; // the tmux server the window ids belong to
+  owner?: number; // process id of the VS Code window that saved it
   savedAt: string;
 }
 
@@ -102,11 +104,27 @@ export function normalize(node: LayoutNode): LayoutNode {
 }
 
 /**
- * Finds a window in the current tmux windows. Matches by id first; falls back to
- * name, so a layout still works after tmux restarts and the ids change.
+ * Finds the saved windows among the current ones, each at most once. Ids win, unless tmux has
+ * restarted since: it numbers from @0 again, so an old id is then some other window's. What is
+ * left is matched by name.
  */
-export function resolveWindow<T extends { id: string; name: string }>(ref: WindowRef, current: T[]): T | undefined {
-  return current.find((w) => w.id === ref.id) ?? current.find((w) => w.name === ref.name);
+export function resolveWindows<T extends { id: string; name: string }>(refs: WindowRef[], current: T[], sameServer = true): Map<WindowRef, T> {
+  const found = new Map<WindowRef, T>();
+  const free = new Set(current);
+  const match = (same: (ref: WindowRef, w: T) => boolean) => {
+    for (const ref of refs) {
+      const w = found.has(ref) ? undefined : [...free].find((x) => same(ref, x));
+      if (w) {
+        found.set(ref, w);
+        free.delete(w);
+      }
+    }
+  };
+  if (sameServer) {
+    match((ref, w) => ref.id === w.id);
+  }
+  match((ref, w) => ref.name === w.name);
+  return found;
 }
 
 export function parseSaved(text: string): SavedLayout | undefined {
@@ -197,6 +215,11 @@ export function toolOf(command: string): '' | 'claude' | 'codex' | 'opencode' | 
     return 'opencode';
   }
   return /^(antigravity|agy)$/.test(command) ? 'antigravity' : '';
+}
+
+/** Whether a pane is back at a plain shell prompt, so nothing in it can still be working. */
+export function isShell(command: string): boolean {
+  return /^-?(ba|z|da|k|tc|c|fi)?sh$/.test(command);
 }
 
 /** Whether the program in a pane is Claude Code. */

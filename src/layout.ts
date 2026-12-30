@@ -215,6 +215,11 @@ export function windowName(w: { name: string; title: string; custom?: string; co
   if (toolOf(w.command ?? '') === 'codex') {
     return codexSession(w.title) || name; // its spinner looks like Claude's, so it is read first
   }
+  if (toolOf(w.command ?? '') === 'grok') {
+    // "name - grok", or "⠴ - what it's doing - name - grok" while it works (no name at first).
+    const parts = w.title.split(' - ').slice(0, -1);
+    return parts.slice(/^[\u2800-\u28ff]$/.test(parts[0] ?? '') ? 2 : 0).join(' - ').trim() || name;
+  }
   // OpenCode and Copilot set these themselves. Antigravity's "AG | name" comes from our title script.
   const pattern = { antigravity: /^AG \| (.+)$/, copilot: /^(.+) - GitHub Copilot$/ }[toolOf(w.command ?? '') as string] ?? /^OC \| (.+)$/;
   const session = pattern.exec(w.title)?.[1].trim();

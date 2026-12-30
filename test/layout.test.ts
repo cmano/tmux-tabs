@@ -127,7 +127,13 @@ test('windowName uses a Copilot session name, and calls Grok by its name', () =>
   const copilot = (title: string) => windowName({ name: 'copilot', command: 'copilot', title });
   assert.equal(copilot('GitHub Copilot'), 'copilot');
   assert.equal(copilot('fix the bug - GitHub Copilot'), 'fix the bug');
-  assert.equal(windowName({ name: 'agent-host-2.0.', command: 'agent-host-2.0.', title: 'grok' }), 'grok');
+  const grok = (title: string) => windowName({ name: 'agent-host-2.0.', command: 'agent-host-2.0.', title });
+  assert.equal(grok(''), 'grok');
+  assert.equal(grok('grok'), 'grok');
+  assert.equal(grok('⠴ - Thinking - grok'), 'grok');
+  assert.equal(grok('⠴ - Thinking - fix the bug - grok'), 'fix the bug');
+  assert.equal(grok('fix the bug - grok'), 'fix the bug');
+  assert.equal(grok('api - fix the bug - grok'), 'api - fix the bug');
 });
 
 test('uniqueLabel keeps duplicates looking the same but different', () => {

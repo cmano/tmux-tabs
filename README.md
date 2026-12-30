@@ -11,7 +11,7 @@ you close the window, reload, or go home.
   with ⌘\. Double-click a tab to widen its pane, and again to even them out.
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
 - **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
-- **AI tool tabs.** Claude Code, Codex, OpenCode and Antigravity get their own icon and name.
+- **AI tool tabs.** Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity get their own icon and name.
 - **Status badges** (optional): working, waiting for you, or done.
 
 ## Requirements
@@ -157,6 +157,19 @@ Restart Claude sessions that were already open.
 Nothing to set up. The badge comes from the tab title Codex sets, so it stops working if you turn
 that title off in Codex's settings.
 
+### GitHub Copilot
+
+```sh
+mkdir -p ~/.copilot/hooks && cp hooks/copilot-hooks.json ~/.copilot/hooks/tmux-tabs.json
+```
+
+Restart Copilot sessions that were already open.
+
+### Grok Build (formerly Cursor's CLI)
+
+Grok reads Claude Code's hooks too, so if you added those there is nothing more to do. If you don't
+use Claude Code, put the same JSON in `~/.grok/hooks/tmux-tabs.json`.
+
 ### Antigravity
 
 Copy `hooks/antigravity-hooks.json` to `~/.gemini/config/hooks.json` (merge it if you already have
@@ -199,5 +212,5 @@ Both use a private tmux server, so your own sessions aren't touched. Press F5, o
 
 ## License
 
-MIT. Claude Code, Codex, OpenCode and Antigravity belong to their owners; this project isn't
+MIT. Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity belong to their owners; this project isn't
 affiliated with or endorsed by any of them, or by the tmux project.

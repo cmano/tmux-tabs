@@ -95,6 +95,10 @@ test('windowName uses a Codex session name, the same while working, waiting and 
   assert.equal(windowName(w('me')), 'codex');
 });
 
+test('windowName says claude, not claude.exe', () => {
+  assert.equal(windowName({ name: 'claude.exe', title: '' }), 'claude');
+});
+
 test('uniqueLabel keeps duplicates looking the same but different', () => {
   const second = uniqueLabel('zsh', new Set(['zsh']));
   assert.equal(second, 'zsh\u200b');

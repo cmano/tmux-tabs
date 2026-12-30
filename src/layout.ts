@@ -141,11 +141,13 @@ export function windowName(w: { name: string; title: string; custom?: string; co
   if (w.custom) {
     return w.custom;
   }
+  // tmux names a window after its process, and Claude Code's is called claude.exe.
+  const name = w.name === 'claude.exe' ? 'claude' : w.name;
   if (toolOf(w.command ?? '') === 'codex') {
-    return codexSession(w.title) || w.name; // its spinner looks like Claude's, so it is read first
+    return codexSession(w.title) || name; // its spinner looks like Claude's, so it is read first
   }
   const session = /^OC \| (.+)$/.exec(w.title)?.[1].trim();
-  return session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || w.name;
+  return session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || name;
 }
 
 /** An invisible character. Tabs are found by their text, so two with the same name must still differ. */

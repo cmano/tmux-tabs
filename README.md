@@ -7,9 +7,10 @@ you close the window, reload, or go home.
 ## What you get
 
 - **One tab per tmux window.** Closing a tab only detaches; the window keeps running.
-- **Panes and tabs from VS Code.** Double-click a tab to widen its pane, and again to even them out.
+- **Panes and tabs from VS Code.** Drag a tab to another pane, or split
+  with ⌘\.
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
-- **Saved layout.** Attach again and your tabs return to their panes, in order.
+- **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
 - **AI tool tabs.** Claude Code, Codex, OpenCode and Antigravity get their own icon and name.
 - **Status badges** (optional): working, waiting for you, or done.
 
@@ -44,30 +45,57 @@ A VSIX install doesn't update itself. Install the new file to upgrade.
 
 ## Use
 
+**Closing a tab is safe:** its window keeps running in tmux. **Killing** a window ends what runs in it,
+and always asks first.
+
 1. Open a project folder and click the **tmux Tabs** icon on the left rail.
 2. Click a session to attach, or **+** to start one named after the folder.
-3. Add tabs with the terminal button at the top right of the editor.
+3. Add tabs with the terminal button at the top right of the editor, and panes with the split button
+   beside it. You can also drag a tab to the edge of the editor to make a pane.
 
-After reloading or reopening VS Code, click the session again to reattach.
-
-If tmux itself restarts, start the session again under the same name. Its tabs return to their places,
-matched by window name.
-
-If the session is ended outside VS Code (`tmux kill-session`) while its tabs are open, its windows
-keep running and the session is started again, with a message. Use the trash icon to end it for good.
+After reloading or reopening VS Code, the session you were attached to comes back by itself if it is
+still running. **Detach all** stops that until you attach again.
 
 | To | Do this |
 |---|---|
-| Detach one tab | Close it, or right-click it and choose **tmux: Detach** |
-| Detach everything | The plug icon on the attached session |
-| Reopen a closed tab | Click it in the panel (it says *closed*) |
-| Rename a tab | Right-click, **tmux: Rename**, or the pencil in the panel. Empty returns to automatic names |
-| Kill a window or session | The trash icon in the panel. It asks first, and can't be undone |
+| Open a tab in a new pane | The split button, or ⌘\ (Ctrl+Shift+5 on Windows and Linux) |
+| Close one tab, leaving it running | Close it, or right-click it and choose **tmux: Detach** |
+| Close all of them, leaving them running | The plug icon on the attached session |
+| Reopen a closed tab | Click it in the panel (it says *running, tab closed*) |
+| Rename a tab | Right-click, **tmux: Rename**; or the pencil or F2 in the panel. Empty returns to automatic names |
+| Kill a window or session | The trash icon in the panel, or Delete (⌘⌫ on a Mac). It can't be undone |
 | Turn tmux split panes into tabs | **tmux Tabs: Split panes into tabs** |
+
+VS Code's own **Rename...** works too: the name you type becomes the tmux name. To go back to automatic
+names, use **tmux: Rename** and leave it empty.
+
+### In a tab
+
+- **Shift+Enter** adds a line in Claude Code and similar tools, as Option+Enter does. It sends Escape
+  then Enter, so in vim it also leaves insert mode. To turn it off, remove the `shift+enter` entry for
+  tmux tabs in Keyboard Shortcuts.
+- **Scrolling up** pauses the view while new output arrives. Scroll to the bottom or press `q` to
+  return to typing.
+- **Copying** follows your tmux settings. With tmux's mouse mode on, dragging copies as soon as you let go.
+- **Typing `exit`** closes the tab and ends its window, like any terminal.
+
+### Sessions
+
+- **Two folders with the same name** get a session each. The second takes its parent folder's name
+  too, such as `work-app`.
+- **If tmux itself restarts**, start the session again under the same name. Its tabs return to their
+  places, matched by window name. Killing a session from the panel forgets its layout.
+- **If a session is ended outside VS Code** (`tmux kill-session`) while its tabs are open, its windows
+  keep running and the session is started again, with a message. Use the trash icon to end it for good.
+- **Two VS Code windows** can show the same session. Each has its own tabs, and the one you are using
+  saves the layout.
+- **Sessions named `tmuxtabs-...`** in `tmux ls` are how each tab shows its own window. They go when
+  the tabs close, and killing one doesn't end your work.
 
 Right-click menus can't tell tmux tabs from ordinary terminals, so the **tmux:** entries show on
 both. On an ordinary terminal they do nothing but tell you so. tmux tabs have a green bar on their
-icon (Claude tabs use the Claude logo).
+icon (Claude tabs use the Claude logo). In light themes they have a green terminal icon instead,
+because VS Code replaces a tab's own artwork there.
 
 ## Settings
 
@@ -76,11 +104,10 @@ icon (Claude tabs use the Claude logo).
 | `tmuxtabs.tmuxPath` | found automatically | Full path to tmux, if it isn't in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin` |
 | `tmuxtabs.socket` | default server | A tmux socket name (`tmux -L`) |
 
-The extension also makes double-clicking a tab expand its pane
-(`workbench.editor.doubleClickTabToToggleEditorGroupSizes`). Your own setting wins.
+The extension also lets ⌘\ reach VS Code from a terminal, through
+`terminal.integrated.commandsToSkipShell`. If you set that yourself, add `tmuxtabs.splitRight` to it.
 
-Layouts are saved in `~/.tmuxtabs/` on the machine running tmux. With a session open in two VS Code
-windows, the one you are using saves its layout.
+Layouts are saved in `~/.tmuxtabs/` on the machine running tmux.
 
 ## From another computer
 

@@ -23,13 +23,17 @@ you close the window, reload, or go home.
 
 ## Install
 
-With the packaged file (`tmux-tabs-<version>.vsix`):
+1. Install tmux if you don't have it: `brew install tmux`
+2. Open the [latest release](https://github.com/cmano/tmux-tabs/releases/latest). Under **Assets**, below
+   the notes, click the file ending in `.vsix` to download it.
+3. In VS Code, press ⌘⇧P (Ctrl+Shift+P on Linux), run **Extensions: Install from VSIX...** and pick the
+   file.
+
+Or install the downloaded file from a terminal:
 
 ```sh
-code --install-extension tmux-tabs-<version>.vsix
+code --install-extension ~/Downloads/tmux-tabs-<version>.vsix
 ```
-
-Or in VS Code: **Extensions** view, **...** menu, **Install from VSIX...**
 
 From source (needs Node.js 22 or newer):
 
@@ -41,7 +45,7 @@ npm run package
 code --install-extension tmux-tabs-*.vsix
 ```
 
-A VSIX install doesn't update itself. Install the new file to upgrade.
+It doesn't update itself. To upgrade, download the newer release and install it the same way.
 
 ## Use
 

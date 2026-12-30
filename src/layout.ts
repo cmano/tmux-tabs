@@ -128,9 +128,9 @@ const CLAUDE_MARK = /^[\u00b7\u2722\u2733\u2736\u273b\u273d\u2800-\u28ff]\s+/;
  * The text of a tab. A Claude session's name wins over the tmux window name. Other pane titles
  * are ignored, because shells change them often. The mark is dropped so a spinner does not rename the tab.
  */
-export function windowName(w: { name: string; title: string; custom?: string }): string {
+export function windowName(w: { name: string; title: string; custom?: string; command?: string }): string {
   const session = /^OC \| (.+)$/.exec(w.title)?.[1].trim();
-  return w.custom || session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || w.name;
+  return w.custom || session || (toolOf(w.command ?? '') !== 'codex' && CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || w.name;
 }
 
 /** An invisible character. Tabs are found by their text, so two with the same name must still differ. */

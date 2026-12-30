@@ -99,6 +99,12 @@ test('windowName says claude, not claude.exe', () => {
   assert.equal(windowName({ name: 'claude.exe', title: '' }), 'claude');
 });
 
+test('windowName uses an Antigravity conversation name only while Antigravity is running', () => {
+  const w = { name: 'antigravity', command: 'antigravity', title: 'AG | anti-test' };
+  assert.equal(windowName(w), 'anti-test');
+  assert.equal(windowName({ ...w, name: 'zsh', command: 'zsh' }), 'zsh');
+});
+
 test('uniqueLabel keeps duplicates looking the same but different', () => {
   const second = uniqueLabel('zsh', new Set(['zsh']));
   assert.equal(second, 'zsh\u200b');

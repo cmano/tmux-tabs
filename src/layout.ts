@@ -146,7 +146,9 @@ export function windowName(w: { name: string; title: string; custom?: string; co
   if (toolOf(w.command ?? '') === 'codex') {
     return codexSession(w.title) || name; // its spinner looks like Claude's, so it is read first
   }
-  const session = /^OC \| (.+)$/.exec(w.title)?.[1].trim();
+  // OpenCode sets "OC | name" itself. Antigravity's "AG | name" comes from our title script.
+  const prefix = toolOf(w.command ?? '') === 'antigravity' ? /^AG \| (.+)$/ : /^OC \| (.+)$/;
+  const session = prefix.exec(w.title)?.[1].trim();
   return session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || name;
 }
 

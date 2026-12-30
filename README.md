@@ -125,6 +125,18 @@ Copy `hooks/antigravity-hooks.json` to `~/.gemini/config/hooks.json` (merge it i
 one). `!` appears only when the agent asks you a question, because Antigravity has no hook for its
 permission prompts.
 
+To put the conversation name on the tab, also copy the title script:
+
+```sh
+cp hooks/antigravity-title.sh ~/.tmuxtabs/
+```
+
+and add this to `~/.gemini/antigravity-cli/settings.json`, then restart `agy`:
+
+```json
+"title": { "type": "command", "command": "~/.tmuxtabs/antigravity-title.sh" }
+```
+
 ### OpenCode (version 2)
 
 ```sh

@@ -79,7 +79,7 @@ test('parseSaved accepts a valid file and rejects anything else', () => {
 });
 
 test('windowName uses a Claude session name, and the window name otherwise', () => {
-  const w = (title: string) => ({ name: 'zsh', command: 'claude.exe', title });
+  const w = (title: string) => ({ name: 'zsh', title });
   assert.equal(windowName(w('\u2733 testingthis')), 'testingthis');
   assert.equal(windowName(w('\u280b testingthis')), 'testingthis');
   assert.equal(windowName(w('Kotaro')), 'zsh');
@@ -103,11 +103,6 @@ test('windowName uses an Antigravity conversation name only while Antigravity is
   const w = { name: 'antigravity', command: 'antigravity', title: 'AG | anti-test' };
   assert.equal(windowName(w), 'anti-test');
   assert.equal(windowName({ ...w, name: 'zsh', command: 'zsh' }), 'zsh');
-});
-
-test('windowName takes a spinner title as a name only from Claude', () => {
-  // Codex shows the folder with a spinner while starting, before tmux reports it as the command.
-  assert.equal(windowName({ name: 'zsh', command: 'zsh', title: '\u2819 me' }), 'zsh');
 });
 
 test('uniqueLabel keeps duplicates looking the same but different', () => {

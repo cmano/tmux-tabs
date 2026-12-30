@@ -149,7 +149,7 @@ export function windowName(w: { name: string; title: string; custom?: string; co
   // OpenCode sets "OC | name" itself. Antigravity's "AG | name" comes from our title script.
   const prefix = toolOf(w.command ?? '') === 'antigravity' ? /^AG \| (.+)$/ : /^OC \| (.+)$/;
   const session = prefix.exec(w.title)?.[1].trim();
-  return session || (isClaude(w.command ?? '') && CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || name;
+  return session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || name;
 }
 
 /** An invisible character. Tabs are found by their text, so two with the same name must still differ. */

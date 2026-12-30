@@ -101,6 +101,23 @@ suite('tmuxtabs in VS Code', function () {
     assert.ok(tabs().includes('logs'), 'the wrong terminal was renamed');
   });
 
+  test('a tab moved to another window with tmux keys is put back', async () => {
+    const views = async () =>
+      (await tmux.run(['list-sessions', '-F', '#{session_name} #{window_id} #{session_group}']))
+        .split('\n')
+        .map((l) => l.split(' '))
+        .filter(([name, , group]) => group === SESSION && name !== SESSION);
+    const shown = async () => (await views()).map(([, id]) => id).sort();
+    const before = await shown();
+    assert.equal(new Set(before).size, before.length, `views: ${before}`);
+    const [view, own] = (await views())[0];
+    await tmux.run(['select-window', '-t', `${view}:${before.find((id) => id !== own)}`]);
+    for (let i = 0; i < 40 && String(await shown()) !== String(before); i++) {
+      await sleep(200);
+    }
+    assert.deepEqual(await shown(), before);
+  });
+
   test('a window killed outside VS Code loses its tab', async () => {
     await tmux.run(['kill-window', '-t', `${SESSION}:logs`]);
     assert.ok(await until(() => !tabs().includes('logs')), 'logs tab did not go away');

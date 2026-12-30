@@ -131,6 +131,16 @@ export class Tmux {
     await this.run(['select-window', '-t', `${view}:${windowId}`]);
   }
 
+  /** The window each session is showing right now, by session name. */
+  async currentWindows(): Promise<Map<string, string>> {
+    const out = await this.run(['list-sessions', '-F', '#{session_name}\t#{window_id}']);
+    return new Map(lines(out).map((line) => line.split('\t') as [string, string]));
+  }
+
+  async selectWindow(view: string, windowId: string): Promise<void> {
+    await this.run(['select-window', '-t', `${view}:${windowId}`]);
+  }
+
   /**
    * Removes view sessions that we created and that no terminal is attached to. `keep` names
    * views of tabs that are open here: a terminal can take a while to connect to its view.

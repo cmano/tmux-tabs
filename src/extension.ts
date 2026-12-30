@@ -504,6 +504,16 @@ async function syncWindows(): Promise<void> {
     }
     hidden = hidden.filter((h) => resolveWindow(h, windows) !== undefined);
 
+    // tmux keys (next window, new window) or a window closing can move a tab's view elsewhere.
+    // Put it back, so a tab always shows the window it is named after.
+    const showing = await tmux.currentWindows().catch(() => new Map<string, string>());
+    for (const [id, tab] of tabs) {
+      const now = showing.get(tab.view);
+      if (now && now !== id) {
+        await tmux.selectWindow(tab.view, id).catch(() => undefined);
+      }
+    }
+
     for (const w of windows) {
       const known = tabs.has(w.id) || pendingHide.has(w.id) || hidden.some((h) => resolveWindow(h, [w]));
       if (!known) {

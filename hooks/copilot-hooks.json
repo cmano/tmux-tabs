@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "hooks": {
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh working"
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh working"
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh working"
+      }
+    ],
+    "notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog",
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh waiting"
+      }
+    ],
+    "agentStop": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh done"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh clear"
+      }
+    ]
+  }
+}

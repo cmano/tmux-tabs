@@ -235,3 +235,17 @@ test('the Claude hook script records and clears a window state', async () => {
   execFileSync(script, ['clear'], { env });
   assert.equal((await tmux.listWindows('work'))[0].state, '');
 });
+
+test('listWindows recognizes Cursor, which tmux sees as node', async () => {
+  // Started as Cursor's launcher does: Node, under the launcher's name.
+  const id = (await tmux.run(['new-window', '-t', 'work', '-P', '-F', '#{window_id}', `exec -a cursor-agent '${process.execPath}' -e 'setTimeout(() => {}, 20000)' x`])).trim();
+  const other = (await tmux.run(['new-window', '-t', 'work', '-P', '-F', '#{window_id}', `exec '${process.execPath}' -e 'setTimeout(() => {}, 20000)'`])).trim();
+  const command = async (w: string) => (await tmux.listWindows('work')).find((x) => x.id === w)?.command;
+  for (let i = 0; i < 50 && ((await command(id)) !== 'cursor-agent' || (await command(other)) !== 'node'); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(await command(id), 'cursor-agent');
+  assert.equal(await command(other), 'node');
+  await tmux.killWindow(id);
+  await tmux.killWindow(other);
+});

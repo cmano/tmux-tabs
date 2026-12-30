@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "~/.tmuxtabs/claude-state.sh working json"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "~/.tmuxtabs/claude-state.sh working json"
+      }
+    ],
+    "stop": [
+      {
+        "command": "~/.tmuxtabs/claude-state.sh done json"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "~/.tmuxtabs/claude-state.sh clear json"
+      }
+    ]
+  }
+}

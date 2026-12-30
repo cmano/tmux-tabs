@@ -195,6 +195,9 @@ function codexSession(title: string): string {
   return rest.slice(0, Math.max(rest.lastIndexOf(' | '), 0)).trim();
 }
 
+/** tmux names a window after its process. These read better than the names some tools' processes have. */
+const PROCESS_NAMES: Record<string, string> = { 'claude.exe': 'Claude', 'cursor-agent': 'cursor' };
+
 /**
  * The text of a tab. A session name wins over the tmux window name. Other pane titles
  * are ignored, because shells change them often. The mark is dropped so a spinner does not rename the tab.
@@ -203,15 +206,15 @@ export function windowName(w: { name: string; title: string; custom?: string; co
   if (w.custom) {
     return w.custom;
   }
-  // tmux names a window after its process, and Claude Code's is called claude.exe.
-  const name = w.name === 'claude.exe' ? 'claude' : w.name;
+  const name = PROCESS_NAMES[w.name] ?? w.name;
   if (toolOf(w.command ?? '') === 'codex') {
     return codexSession(w.title) || name; // its spinner looks like Claude's, so it is read first
   }
   // OpenCode sets "OC | name" itself. Antigravity's "AG | name" comes from our title script.
   const prefix = toolOf(w.command ?? '') === 'antigravity' ? /^AG \| (.+)$/ : /^OC \| (.+)$/;
   const session = prefix.exec(w.title)?.[1].trim();
-  return session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || name;
+  const claude = CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '';
+  return session || (claude === 'Claude Code' ? 'Claude' : claude) || name; // its title before a session has a name
 }
 
 /** An invisible character. Tabs are found by their text, so two with the same name must still differ. */
@@ -247,16 +250,38 @@ export function codexState(title: string, current: string): string {
   return current === 'working' || current === 'waiting' || current === 'done' ? 'done' : '';
 }
 
+/** Cursor's command-line tool. tmux sees only the Node it runs on, so `Tmux.listWindows` puts this in instead. */
+export const CURSOR = 'cursor-agent';
+
+/**
+ * The terminals with Cursor's tool in front, from `ps -o tty=,stat=,args=`. It is installed as
+ * `cursor-agent` and as `agent`, and either way runs from a folder of its own name or Homebrew's.
+ */
+export function cursorTerminals(ps: string): Set<string> {
+  const found = new Set<string>();
+  for (const line of ps.split('\n')) {
+    const [, tty, stat, args] = /^\s*(\S+)\s+(\S+)\s+(.*)$/.exec(line) ?? [];
+    // "+" is the program in front, not one stopped or in the background.
+    if (stat?.includes('+') && /^(\S*\/)?cursor-agent\s|^\S+\s.*\/(cursor-agent|cursor-cli)\/\S*\/index\.js(\s|$)/.test(args)) {
+      found.add(tty);
+    }
+  }
+  return found;
+}
+
 /** The AI tool a pane is running, by its process name, or '' for anything else. */
-export function toolOf(command: string): '' | 'claude' | 'codex' | 'opencode' | 'antigravity' {
+export function toolOf(command: string): '' | 'claude' | 'codex' | 'opencode' | 'antigravity' | 'copilot' | 'cursor' {
   if (isClaude(command)) {
     return 'claude';
   }
   if (/^codex/.test(command)) {
     return 'codex';
   }
-  if (command === 'opencode') {
-    return 'opencode';
+  if (command === 'opencode' || command === 'copilot') {
+    return command;
+  }
+  if (command === CURSOR) {
+    return 'cursor';
   }
   return /^(antigravity|agy)$/.test(command) ? 'antigravity' : '';
 }

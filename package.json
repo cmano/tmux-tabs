@@ -4,7 +4,7 @@
   "description": "Run tmux windows as VS Code editor tabs: panes, tabs, and sessions that keep running when you detach.",
   "version": "0.1.0",
   "publisher": "local",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "engines": {
     "vscode": "^1.90.0"
@@ -170,11 +170,6 @@
           "type": "string",
           "default": "",
           "description": "tmux socket name (tmux -L). Leave empty for the default server."
-        },
-        "tmuxtabs.session": {
-          "type": "string",
-          "default": "",
-          "description": "The tmux session to attach to. Set by the Attach command."
         }
       }
     },
@@ -216,5 +211,19 @@
     "@vscode/vsce": "^3.9.2",
     "mocha": "^10.8.2",
     "typescript": "^5.9.3"
-  }
+  },
+  "icon": "media/marketplace.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cmano/tmux-tabs.git"
+  },
+  "keywords": [
+    "tmux",
+    "terminal",
+    "tabs",
+    "window manager",
+    "claude",
+    "codex",
+    "ssh"
+  ]
 }

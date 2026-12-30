@@ -1,0 +1,220 @@
+{
+  "name": "tmux-tabs",
+  "displayName": "tmux Tabs",
+  "description": "Run tmux windows as VS Code editor tabs: panes, tabs, and sessions that keep running when you detach.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/src/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "tmuxtabs.attach",
+        "title": "tmux Tabs: Attach to session"
+      },
+      {
+        "command": "tmuxtabs.newWindow",
+        "title": "tmux Tabs: New tmux tab",
+        "icon": {
+          "light": "media/shell-light.svg",
+          "dark": "media/shell-dark.svg"
+        }
+      },
+      {
+        "command": "tmuxtabs.showHidden",
+        "title": "tmux Tabs: Show hidden window"
+      },
+      {
+        "command": "tmuxtabs.killWindow",
+        "title": "tmux Tabs: Kill window"
+      },
+      {
+        "command": "tmuxtabs.detachAll",
+        "title": "tmux Tabs: Detach all",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "tmuxtabs.splitPanes",
+        "title": "tmux Tabs: Split panes into tabs"
+      },
+      {
+        "command": "tmuxtabs.newSession",
+        "title": "tmux Tabs: New session for this folder",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tmuxtabs.tabDetach",
+        "title": "tmux: Detach (keeps running)"
+      },
+      {
+        "command": "tmuxtabs.tabKill",
+        "title": "tmux: Kill window"
+      },
+      {
+        "command": "tmuxtabs.showWindow",
+        "title": "tmux: Show window"
+      },
+      {
+        "command": "tmuxtabs.treeKill",
+        "title": "tmux: Kill",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "tmuxtabs.tabRename",
+        "title": "tmux: Rename"
+      },
+      {
+        "command": "tmuxtabs.treeRename",
+        "title": "tmux: Rename tab",
+        "icon": "$(edit)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "tmuxtabs.newWindow",
+          "when": "tmuxtabs.attached",
+          "group": "navigation"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "tmuxtabs.tabRename",
+          "when": "tmuxtabs.attached && resourceScheme == vscode-terminal",
+          "group": "1_tmux@0"
+        },
+        {
+          "command": "tmuxtabs.tabDetach",
+          "when": "tmuxtabs.attached && resourceScheme == vscode-terminal",
+          "group": "1_tmux@1"
+        },
+        {
+          "command": "tmuxtabs.tabKill",
+          "when": "tmuxtabs.attached && resourceScheme == vscode-terminal",
+          "group": "1_tmux@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "tmuxtabs.tabDetach",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.tabKill",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.showWindow",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.treeKill",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.tabRename",
+          "when": "false"
+        },
+        {
+          "command": "tmuxtabs.treeRename",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "tmuxtabs.newSession",
+          "when": "view == tmuxtabs.sessions",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tmuxtabs.treeRename",
+          "when": "view == tmuxtabs.sessions && viewItem == window",
+          "group": "inline"
+        },
+        {
+          "command": "tmuxtabs.detachAll",
+          "when": "view == tmuxtabs.sessions && viewItem == attached",
+          "group": "inline"
+        },
+        {
+          "command": "tmuxtabs.treeKill",
+          "when": "view == tmuxtabs.sessions && viewItem =~ /^(window|session|attached)$/",
+          "group": "inline"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "tmux Tabs",
+      "properties": {
+        "tmuxtabs.tmuxPath": {
+          "type": "string",
+          "default": "",
+          "description": "Full path to the tmux binary. Leave empty to search /opt/homebrew/bin, /usr/local/bin and /usr/bin. VS Code started from the Dock often has a short PATH, so this matters."
+        },
+        "tmuxtabs.socket": {
+          "type": "string",
+          "default": "",
+          "description": "tmux socket name (tmux -L). Leave empty for the default server."
+        },
+        "tmuxtabs.session": {
+          "type": "string",
+          "default": "",
+          "description": "The tmux session to attach to. Set by the Attach command."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tmuxtabs",
+          "title": "tmux Tabs",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "tmuxtabs": [
+        {
+          "id": "tmuxtabs.sessions",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "tmuxtabs.sessions",
+        "contents": "No tmux session is running.\n[New session for this folder](command:tmuxtabs.newSession)"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test:vscode": "npm run build && node out/vscode-tests/run.js",
+    "test": "npm run build && node --test out/test/",
+    "package": "npm run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^3.9.2",
+    "mocha": "^10.8.2",
+    "typescript": "^5.9.3"
+  }
+}

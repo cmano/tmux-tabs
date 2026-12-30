@@ -1,0 +1,171 @@
+// Pure layout logic: no vscode import, so it runs under node:test.
+//
+// A layout is VS Code's editor-group tree. Containers have `groups` and an
+// `orientation`. Leaves are editor groups and carry the tmux windows shown in
+// them, in tab order. Sizes are fractions of the parent, and siblings sum to 1.
+
+export interface WindowRef {
+  id: string; // tmux window id, e.g. "@3". Used first when matching.
+  name: string; // tmux window name. Used when the id no longer exists (after a tmux restart).
+}
+
+export interface LayoutNode {
+  orientation?: number;
+  size?: number;
+  groups?: LayoutNode[];
+  windows?: WindowRef[];
+}
+
+export interface SavedLayout {
+  version: 1;
+  session: string;
+  root: LayoutNode;
+  hidden: WindowRef[];
+  savedAt: string;
+}
+
+/** The editor-group tree, as VS Code reports it, with no windows yet. */
+export interface RawNode {
+  orientation?: number;
+  size?: number;
+  groups?: RawNode[];
+}
+
+/**
+ * Builds a LayoutNode from VS Code's raw tree. `windowsPerLeaf[i]` holds the
+ * windows of the i-th leaf, counting leaves left to right, depth first.
+ * Throws if the counts disagree.
+ */
+export function fromRaw(raw: RawNode, windowsPerLeaf: WindowRef[][]): LayoutNode {
+  let leaf = 0;
+  const walk = (node: RawNode): LayoutNode => {
+    if (node.groups && node.groups.length > 0) {
+      return {
+        orientation: node.orientation,
+        size: node.size,
+        groups: node.groups.map(walk),
+      };
+    }
+    const windows = windowsPerLeaf[leaf];
+    if (!windows) {
+      throw new Error(`layout has more leaves than windowsPerLeaf (${windowsPerLeaf.length})`);
+    }
+    leaf++;
+    return { size: node.size, windows };
+  };
+  const root = walk(raw);
+  if (leaf !== windowsPerLeaf.length) {
+    throw new Error(`layout has ${leaf} leaves but ${windowsPerLeaf.length} were given`);
+  }
+  return root;
+}
+
+/** Leaves in left-to-right, depth-first order. Matches VS Code's view column order. */
+export function leaves(root: LayoutNode): LayoutNode[] {
+  if (!root.groups || root.groups.length === 0) {
+    return [root];
+  }
+  return root.groups.flatMap(leaves);
+}
+
+/** Layout for VS Code's vscode.setEditorLayout: structure and sizes only, no windows. */
+export function toEditorLayout(node: LayoutNode): RawNode {
+  if (!node.groups || node.groups.length === 0) {
+    return { size: normalizeSize(node.size) };
+  }
+  return {
+    orientation: node.orientation ?? 0,
+    size: normalizeSize(node.size),
+    groups: node.groups.map(toEditorLayout),
+  };
+}
+
+/** Sizes are relative to siblings, so a missing or bad size becomes an even share. */
+function normalizeSize(size: number | undefined): number | undefined {
+  return size !== undefined && Number.isFinite(size) && size > 0 ? size : undefined;
+}
+
+/** Scales sibling sizes so they sum to 1. Applied at every level, so pixel sizes from VS Code become fractions. */
+export function normalize(node: LayoutNode): LayoutNode {
+  if (!node.groups || node.groups.length === 0) {
+    return { ...node };
+  }
+  const total = node.groups.reduce((sum, g) => sum + (g.size && g.size > 0 ? g.size : 0), 0);
+  const even = 1 / node.groups.length;
+  return {
+    ...node,
+    groups: node.groups.map((g) => ({
+      ...normalize(g),
+      size: total > 0 && g.size && g.size > 0 ? g.size / total : even,
+    })),
+  };
+}
+
+/**
+ * Finds a window in the current tmux windows. Matches by id first; falls back to
+ * name, so a layout still works after tmux restarts and the ids change.
+ */
+export function resolveWindow<T extends { id: string; name: string }>(ref: WindowRef, current: T[]): T | undefined {
+  return current.find((w) => w.id === ref.id) ?? current.find((w) => w.name === ref.name);
+}
+
+export function parseSaved(text: string): SavedLayout | undefined {
+  try {
+    const data = JSON.parse(text) as Partial<SavedLayout>;
+    if (data.version !== 1 || typeof data.session !== 'string' || !data.root || !Array.isArray(data.hidden)) {
+      return undefined;
+    }
+    return data as SavedLayout;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The status mark Claude Code puts in front of its terminal title: a star, or a spinner frame while working. */
+const CLAUDE_MARK = /^[\u00b7\u2722\u2733\u2736\u273b\u273d\u2800-\u28ff]\s+/;
+
+/**
+ * The text of a tab. A Claude session's name wins over the tmux window name. Other pane titles
+ * are ignored, because shells change them often. The mark is dropped so a spinner does not rename the tab.
+ */
+export function windowName(w: { name: string; title: string; custom?: string }): string {
+  const session = /^OC \| (.+)$/.exec(w.title)?.[1].trim();
+  return w.custom || session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || w.name;
+}
+
+/** An invisible character. Tabs are found by their text, so two with the same name must still differ. */
+const UNSEEN = '\u200b';
+
+/**
+ * `name`, made different from every label in `taken` without looking different.
+ * Keeps `current` when it already reads as `name`, so a tab is not renamed for nothing.
+ */
+export function uniqueLabel(name: string, taken: ReadonlySet<string>, current?: string): string {
+  if (current !== undefined && current.split(UNSEEN).join('') === name && !taken.has(current)) {
+    return current;
+  }
+  let label = name;
+  while (taken.has(label)) {
+    label += UNSEEN;
+  }
+  return label;
+}
+
+/** The AI tool a pane is running, by its process name, or '' for anything else. */
+export function toolOf(command: string): '' | 'claude' | 'codex' | 'opencode' | 'antigravity' {
+  if (isClaude(command)) {
+    return 'claude';
+  }
+  if (/^codex/.test(command)) {
+    return 'codex';
+  }
+  if (command === 'opencode') {
+    return 'opencode';
+  }
+  return /^(antigravity|agy)$/.test(command) ? 'antigravity' : '';
+}
+
+/** Whether the program in a pane is Claude Code. */
+export function isClaude(command: string): boolean {
+  return /^claude(\.exe)?$/.test(command);
+}

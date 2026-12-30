@@ -30,7 +30,7 @@ async function runSuite(file: string, vscodeExecutablePath: string): Promise<voi
 
 async function main(): Promise<void> {
   const vscodePath = await downloadAndUnzipVSCode();
-  const suites = fs.readdirSync(__dirname).filter((f) => f.endsWith('.suite.js'));
+  const suites = fs.readdirSync(__dirname).filter((f) => f.endsWith('.suite.js') && f.includes(process.argv[2] ?? '')); // e.g. `run.js drop` for one
   const results = await Promise.allSettled(suites.map((file) => runSuite(file, vscodePath)));
   const failed = results.flatMap((r, i) => (r.status === 'rejected' ? [`${suites[i]}: ${r.reason}`] : []));
   if (failed.length > 0) {

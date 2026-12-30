@@ -47,7 +47,8 @@ suite('dropping files', function () {
         }
       },
     });
-    const screens = async () => (await Promise.all((await tmux.listWindows(SESSION)).map((w) => tmux.run(['capture-pane', '-p', '-J', '-t', w.id])))).join('\n').replace(/\n/g, '');
+    // With the scrollback: the window shrinks to fit its tab, which can push the start of the text off screen.
+    const screens = async () => (await Promise.all((await tmux.listWindows(SESSION)).map((w) => tmux.run(['capture-pane', '-p', '-J', '-S', '-', '-t', w.id])))).join('\n').replace(/\n/g, '');
     const dir = path.join(STATE_DIR, 'files');
     await vscode.commands.executeCommand('workbench.action.focusFirstEditorGroup');
     assert.ok(await until(() => api().tabActive()), 'no tab in front');
@@ -55,7 +56,7 @@ suite('dropping files', function () {
     const [one, two] = [path.join(dir, 'one-two.txt'), path.join(dir, 'b.txt')];
     assert.equal(fs.readFileSync(one, 'utf8') + fs.readFileSync(two, 'utf8'), 'firstsecond');
     assert.equal(clip, `${one} ${two}`);
-    await sleep(500);
+    await sleep(1000);
     assert.ok((await screens()).includes(`${one} ${two}`), 'the paths were not typed');
 
     const rows = await drop.getChildren();

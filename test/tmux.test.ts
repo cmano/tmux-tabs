@@ -62,16 +62,84 @@ test('a view session shows its own window, separate from the group', async () =>
 test('cleanupViews removes our unattached views and leaves every other session', async () => {
   const windows = await tmux.listWindows('work');
   await tmux.createView('work', 'tmuxtabs-orphan', windows[0].id);
+  await tmux.cleanupViews();
+  assert.ok((await tmux.listSessions()).includes('tmuxtabs-orphan'), 'removed a view whose terminal may still be connecting');
   // A session the user named with the same prefix must survive.
   await tmux.run(['new-session', '-d', '-s', 'tmuxtabs-mine']);
   await tmux.run(['new-session', '-d', '-s', 'keep-me']);
-  await tmux.cleanupViews();
+  await tmux.cleanupViews(new Set(), 0);
   const sessions = await tmux.listSessions();
   assert.ok(!sessions.includes('tmuxtabs-orphan'));
   assert.ok(sessions.includes('tmuxtabs-mine'));
   assert.ok(sessions.includes('keep-me'));
   await tmux.killView('keep-me');
   await tmux.killView('tmuxtabs-mine');
+});
+
+test('a view goes straight back to its window when tmux moves it', async () => {
+  const windows = await tmux.listWindows('work');
+  await tmux.createView('work', 'tmuxtabs-1-1', windows[1].id);
+  await tmux.run(['next-window', '-t', '=tmuxtabs-1-1:']);
+  assert.equal((await tmux.currentWindows()).get('tmuxtabs-1-1'), windows[1].id);
+  await tmux.killView('tmuxtabs-1-1');
+});
+
+test('names are exact: a session or view that only starts the same is left alone', async () => {
+  await tmux.run(['new-session', '-d', '-s', 'api-2']);
+  await assert.rejects(tmux.listWindows('api'));
+  await assert.rejects(tmux.newWindow('api'));
+  const [w] = await tmux.listWindows('api-2');
+  await assert.rejects(tmux.createView('api', 'tmuxtabs-1-1', w.id));
+  assert.ok(!(await tmux.listSessions()).includes('tmuxtabs-1-1'), 'started an empty session');
+  await tmux.createView('api-2', 'tmuxtabs-1-10', w.id);
+  await tmux.killView('tmuxtabs-1-1');
+  assert.ok((await tmux.listSessions()).includes('tmuxtabs-1-10'), 'killed another view');
+  await tmux.killSession('api-2');
+});
+
+test('a view whose window has gone is not left behind', async () => {
+  await assert.rejects(tmux.createView('work', 'tmuxtabs-1-1', '@9999'));
+  assert.ok(!(await tmux.listSessions()).includes('tmuxtabs-1-1'));
+});
+
+test('newWindow works in a session named with a number', async () => {
+  await tmux.run(['new-session', '-d', '-s', '0']);
+  await tmux.newWindow('0');
+  assert.equal((await tmux.listWindows('0')).length, 2);
+  await tmux.killSession('0');
+});
+
+test('a session ended while its windows are open here is started again, and a renamed one is followed', async () => {
+  await tmux.run(['new-session', '-d', '-s', 'ended']);
+  const [w] = await tmux.listWindows('ended');
+  await tmux.createView('ended', 'tmuxtabs-1-1', w.id);
+  assert.deepEqual(await tmux.keepSession('tmuxtabs-1-1', 'ended'), { name: 'ended', revived: false });
+  await tmux.run(['rename-session', '-t', '=ended', 'other']);
+  assert.deepEqual(await tmux.keepSession('tmuxtabs-1-1', 'ended'), { name: 'other', revived: false });
+  await tmux.run(['kill-session', '-t', '=other']);
+  await tmux.cleanupViews(new Set(), 0); // must not stop the window either
+  assert.equal((await tmux.listWindows('ended'))[0].id, w.id);
+  assert.ok((await tmux.userSessions()).includes('ended'));
+  await tmux.killSession('ended');
+});
+
+test('window lists are read correctly without a UTF-8 locale', async () => {
+  const [w] = await tmux.listWindows('work');
+  await tmux.run(['select-pane', '-t', w.id, '-T', '\u2733 title']);
+  const { LANG, LC_ALL, LC_CTYPE } = process.env;
+  for (const name of ['LANG', 'LC_ALL', 'LC_CTYPE']) {
+    delete process.env[name];
+  }
+  try {
+    const [now] = await tmux.listWindows('work');
+    assert.deepEqual([now.id, now.title], [w.id, '\u2733 title']);
+  } finally {
+    for (const [name, value] of Object.entries({ LANG, LC_ALL, LC_CTYPE })) {
+      if (value !== undefined) {
+        process.env[name] = value;
+      }
+    }
+  }
 });
 
 test('killView on a missing session does not throw', async () => {

@@ -24,6 +24,14 @@ const VIEW_MARK = '@tmuxtabs_view';
 
 const NO_SERVER =/no server running|error connecting to|no such file or directory/i;
 
+/** Whether a tmux error means the session has ended, rather than some passing trouble. */
+export function isGone(error: unknown): boolean {
+  return NO_SERVER.test(String(error)) || /can't find session|server exited/i.test(String(error));
+}
+
+/** Seconds a view may go without a terminal before cleanup takes it for a leftover. */
+const VIEW_GRACE = 30;
+
 /** Finds a tmux binary. Checks the common Homebrew and system paths first, because a GUI-launched VS Code has a short PATH. */
 export function findTmux(configured?: string): string {
   if (configured) {
@@ -48,7 +56,7 @@ export class Tmux {
 
   /** Runs tmux with the given arguments. Never goes through a shell. */
   run(args: string[]): Promise<string> {
-    const full = this.socket ? ['-L', this.socket, ...args] : args;
+    const full = this.args(args);
     return new Promise((resolve, reject) => {
       execFile(this.binary, full, { encoding: 'utf8' }, (err, stdout, stderr) => {
         if (err) {
@@ -58,6 +66,16 @@ export class Tmux {
         }
       });
     });
+  }
+
+  /** -u: without a UTF-8 locale, as on some SSH hosts, tmux would print tabs and symbols as "_". */
+  private args(args: string[]): string[] {
+    return ['-u', ...(this.socket ? ['-L', this.socket] : []), ...args];
+  }
+
+  /** Names the running server. Window ids start again at @0 when tmux restarts, so they only mean something with this. */
+  async server(): Promise<string> {
+    return (await this.run(['display-message', '-p', '#{pid}:#{start_time}'])).trim();
   }
 
   /** Session names on the server. Empty when no server is running. */
@@ -77,7 +95,7 @@ export class Tmux {
     const out = await this.run([
       'list-windows',
       '-t',
-      session,
+      `=${session}`, // "=": this exact name, or tmux would accept one that only starts with it
       '-F',
       '#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{@tmuxtabs_state}\t#{@tmuxtabs_name}\t#{pane_title}',
     ]);
@@ -89,7 +107,7 @@ export class Tmux {
 
   /** Creates a window in `session` and returns its id. */
   async newWindow(session: string, name?: string, cwd?: string): Promise<string> {
-    const args = ['new-window', '-t', session, '-P', '-F', '#{window_id}'];
+    const args = ['new-window', '-t', `=${session}:`, '-P', '-F', '#{window_id}'];
     if (name) {
       args.push('-n', name);
     }
@@ -122,13 +140,34 @@ export class Tmux {
    * each keeps its own current window, so every editor tab can show a different window.
    * Not destroy-unattached: that would remove the view before its terminal attaches.
    * Views are removed when their tab closes, or by cleanupViews after a crash.
+   *
+   * A view must never show another window, or keys meant for this one go there. When it moves
+   * (tmux keys, or the window ending), tmux itself puts it back at once, or closes its terminal
+   * if the window has gone.
    */
   async createView(group: string, view: string, windowId: string): Promise<void> {
-    await this.run(['new-session', '-d', '-t', group, '-s', view]);
-    await this.run(['set-option', '-t', view, 'status', 'off']);
-    // Marks this session as ours, so cleanup never touches sessions the user made.
-    await this.run(['set-option', '-t', view, VIEW_MARK, '1']);
-    await this.run(['select-window', '-t', `${view}:${windowId}`]);
+    const at = `=${view}:`;
+    const stay =
+      `if-shell -F -t '${at}' '#{!=:#{window_id},${windowId}}' { ` +
+      `if-shell -F -t '${at}' '#{W:#{?#{==:#{window_id},${windowId}},1,}}' ` +
+      `{ select-window -t '${at}${windowId}' } { detach-client -s '=${view}' } }`;
+    // One call, which stops at the first error: new-session alone would start an empty session if `group` had gone.
+    const steps = [
+      ['has-session', '-t', `=${group}`],
+      ['new-session', '-d', '-t', `=${group}`, '-s', view],
+      // Marks this session as ours, so cleanup never touches sessions the user made.
+      ['set-option', '-t', at, VIEW_MARK, '1'],
+      ['set-option', '-t', at, 'status', 'off'],
+      ['select-window', '-t', `${at}${windowId}`],
+      ['set-hook', '-t', at, 'session-window-changed', stay],
+      ['set-hook', '-t', at, 'window-unlinked', stay],
+    ];
+    try {
+      await this.run(steps.flatMap((step, i) => (i ? [';', ...step] : step)));
+    } catch (e) {
+      await this.killView(view).catch(() => undefined);
+      throw e;
+    }
   }
 
   /** The window each session is showing right now, by session name. */
@@ -138,25 +177,50 @@ export class Tmux {
   }
 
   async selectWindow(view: string, windowId: string): Promise<void> {
-    await this.run(['select-window', '-t', `${view}:${windowId}`]);
+    await this.run(['select-window', '-t', `=${view}:${windowId}`]);
   }
 
   /**
    * Removes view sessions that we created and that no terminal is attached to. `keep` names
-   * views of tabs that are open here: a terminal can take a while to connect to its view.
+   * views of tabs that are open here: a terminal can take a while to connect to its view. Another
+   * VS Code window's views get `grace` seconds for the same reason.
    */
-  async cleanupViews(keep: ReadonlySet<string> = new Set()): Promise<void> {
+  async cleanupViews(keep: ReadonlySet<string> = new Set(), grace = VIEW_GRACE): Promise<void> {
     const out = await this.run([
       'list-sessions',
       '-F',
-      `#{session_name}\t#{session_attached}\t#{${VIEW_MARK}}`,
+      `#{session_name}\t#{session_attached}\t#{${VIEW_MARK}}\t#{session_created}\t#{session_group}`,
     ]).catch(() => '');
     for (const line of lines(out)) {
-      const [name, attached, mark] = line.split('\t');
-      if (mark === '1' && attached === '0' && !keep.has(name)) {
-        await this.killView(name);
+      const [name, attached, mark, created, group] = line.split('\t');
+      const old = Date.now() / 1000 - Number(created) >= grace;
+      if (mark === '1' && attached === '0' && old && !keep.has(name)) {
+        // Not when its session can't be kept: that would stop the windows.
+        if (await this.keepSession(name, group).catch(() => undefined)) {
+          await this.killView(name);
+        }
       }
     }
+  }
+
+  /**
+   * The user's session that shares `view`'s windows. If it was ended elsewhere, its windows now
+   * live only in our views and would stop with them, so it is started again as `name`.
+   * Undefined when the view has gone too.
+   */
+  async keepSession(view: string, name: string): Promise<{ name: string; revived: boolean } | undefined> {
+    const rows = await this.sessionRows();
+    const group = rows.find((r) => r.name === view)?.group;
+    if (!group) {
+      return undefined;
+    }
+    const users = rows.filter((r) => !r.ours && r.group === group);
+    const user = users.find((r) => r.name === name) ?? users[0]; // a different name: it was renamed
+    if (user) {
+      return { name: user.name, revived: false };
+    }
+    await this.run(['new-session', '-d', '-t', `=${view}`, '-s', name]);
+    return { name, revived: true };
   }
 
   /** Every session except our own view helpers. */
@@ -217,7 +281,7 @@ export class Tmux {
 
   async killView(view: string): Promise<void> {
     try {
-      await this.run(['kill-session', '-t', view]);
+      await this.run(['kill-session', '-t', `=${view}`]);
     } catch (e) {
       // Already gone (destroy-unattached ran first). Nothing to do.
       if (!/can't find session/i.test(String(e))) {
@@ -228,7 +292,7 @@ export class Tmux {
 
   /** Arguments for a terminal that attaches to a view session. */
   attachArgs(view: string): string[] {
-    return this.socket ? ['-L', this.socket, 'attach-session', '-t', view] : ['attach-session', '-t', view];
+    return this.args(['attach-session', '-t', `=${view}`]);
   }
 }
 

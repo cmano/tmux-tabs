@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
-import { CURSOR, cursorTerminals } from './layout';
 
 export interface TmuxWindow {
   index: number;
@@ -40,9 +39,6 @@ const NO_SERVER =/no server running|error connecting to|no such file or director
 export function isGone(error: unknown): boolean {
   return NO_SERVER.test(String(error)) || /can't find session|server exited/i.test(String(error));
 }
-
-/** Process names that could be Cursor's tool: the Node it runs on, or its other command. */
-const RUNTIMES = new Set(['node', 'agent']);
 
 /** Seconds a view may go without a terminal before cleanup takes it for a leftover. */
 const VIEW_GRACE = 30;
@@ -117,30 +113,14 @@ export class Tmux {
       '-t',
       `=${session}`, // "=": this exact name, or tmux would accept one that only starts with it
       '-F',
-      '#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{@tmuxtabs_state}\t#{@tmuxtabs_name}\t#{pane_in_mode}\t#{pane_tty}\t#{pane_current_path}\t#{pane_title}',
+      '#{window_index}\t#{window_id}\t#{window_name}\t#{window_panes}\t#{pane_current_command}\t#{@tmuxtabs_state}\t#{@tmuxtabs_name}\t#{pane_in_mode}\t#{pane_current_path}\t#{?#{==:#{pane_title},#{host}},,#{pane_title}}',
     ]);
-    const rows = lines(out).map((line) => line.split('\t'));
-    const cursor = await this.cursorIn(rows.filter((r) => RUNTIMES.has(r[4])).map((r) => r[8].replace('/dev/', '')));
-    return rows.map((row) => {
-      const [index, id, tmuxName, panes, process, state, custom, mode, tty, path, ...title] = row;
-      const isCursor = cursor.has(tty.replace('/dev/', ''));
-      const command = isCursor ? CURSOR : process;
-      const named = isCursor && tmuxName === process ? CURSOR : tmuxName;
+    return lines(out).map((line) => {
+      const [index, id, named, panes, command, state, custom, mode, path, ...title] = line.split('\t');
       // While you scroll up, tmux's automatic name is "[tmux]". Give the one it has otherwise.
       const name = named === '[tmux]' && Number(mode) > 0 ? command : named;
       return { index: Number(index), id, name, panes: Number(panes), command, state, custom, path: path ?? '', title: title.join(' ') };
     });
-  }
-
-  /** Which of these terminals have Cursor's tool in front. Runs nothing when there are none to ask about. */
-  private cursorIn(ttys: string[]): Promise<Set<string>> {
-    if (ttys.length === 0) {
-      return Promise.resolve(new Set());
-    }
-    // ps fails when one of the terminals has just closed, but still lists the others.
-    return new Promise((resolve) =>
-      execFile('ps', ['-o', 'tty=,stat=,args=', '-t', ttys.join(',')], { encoding: 'utf8' }, (_err, stdout) => resolve(cursorTerminals(stdout ?? ''))),
-    );
   }
 
   /** Creates a window in `session` and returns its id. `automatic`: tmux may rename it, which naming it turns off. */

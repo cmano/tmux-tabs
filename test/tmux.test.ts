@@ -34,6 +34,16 @@ test('listWindows returns index, id, name and pane count', async () => {
   assert.equal(windows[1].panes, 1);
 });
 
+test('listWindows leaves out the title tmux makes up, and keeps one a program set', async () => {
+  const [w] = await tmux.listWindows('work');
+  const host = (await tmux.run(['display-message', '-p', '#{host}'])).trim();
+  const title = async () => (await tmux.listWindows('work'))[0].title;
+  await tmux.run(['select-pane', '-t', w.id, '-T', host]);
+  assert.equal(await title(), '');
+  await tmux.run(['select-pane', '-t', w.id, '-T', 'a, b } c']);
+  assert.equal(await title(), 'a, b } c');
+});
+
 test('newWindow creates a named window and returns its id', async () => {
   const id = await tmux.newWindow('work', 'third');
   assert.match(id, /^@\d+$/);
@@ -234,18 +244,4 @@ test('the Claude hook script records and clears a window state', async () => {
   assert.equal((await tmux.listWindows('work'))[0].state, 'waiting');
   execFileSync(script, ['clear'], { env });
   assert.equal((await tmux.listWindows('work'))[0].state, '');
-});
-
-test('listWindows recognizes Cursor, which tmux sees as node', async () => {
-  // Started as Cursor's launcher does: Node, under the launcher's name.
-  const id = (await tmux.run(['new-window', '-t', 'work', '-P', '-F', '#{window_id}', `exec -a cursor-agent '${process.execPath}' -e 'setTimeout(() => {}, 20000)' x`])).trim();
-  const other = (await tmux.run(['new-window', '-t', 'work', '-P', '-F', '#{window_id}', `exec '${process.execPath}' -e 'setTimeout(() => {}, 20000)'`])).trim();
-  const command = async (w: string) => (await tmux.listWindows('work')).find((x) => x.id === w)?.command;
-  for (let i = 0; i < 50 && ((await command(id)) !== 'cursor-agent' || (await command(other)) !== 'node'); i++) {
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  assert.equal(await command(id), 'cursor-agent');
-  assert.equal(await command(other), 'node');
-  await tmux.killWindow(id);
-  await tmux.killWindow(other);
 });

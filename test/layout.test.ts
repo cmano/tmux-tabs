@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, cursorTerminals, codexState, uniqueLabel, windowName, prune, stateOf, count, describe, typedName, sessionFor } from '../src/layout';
+import { fromRaw, leaves, toEditorLayout, normalize, resolveWindows, parseSaved, WindowRef, isClaude, isShell, toolOf, codexState, uniqueLabel, windowName, prune, stateOf, count, describe, typedName, sessionFor } from '../src/layout';
 
 const w = (id: string, name: string): WindowRef => ({ id, name });
 
@@ -123,6 +123,13 @@ test('windowName uses an Antigravity conversation name only while Antigravity is
   assert.equal(windowName({ ...w, name: 'zsh', command: 'zsh' }), 'zsh');
 });
 
+test('windowName uses a Copilot session name, and calls Grok by its name', () => {
+  const copilot = (title: string) => windowName({ name: 'copilot', command: 'copilot', title });
+  assert.equal(copilot('GitHub Copilot'), 'copilot');
+  assert.equal(copilot('fix the bug - GitHub Copilot'), 'fix the bug');
+  assert.equal(windowName({ name: 'agent-host-2.0.', command: 'agent-host-2.0.', title: 'grok' }), 'grok');
+});
+
 test('uniqueLabel keeps duplicates looking the same but different', () => {
   const second = uniqueLabel('zsh', new Set(['zsh']));
   assert.equal(second, 'zsh\u200b');
@@ -138,21 +145,9 @@ test('isClaude recognizes Claude Code by its process name', () => {
 });
 
 test('toolOf recognizes the AI tools by process name, and names OpenCode sessions', () => {
-  assert.deepEqual(['claude.exe', 'codex', 'opencode', 'antigravity', 'copilot', 'cursor-agent', 'zsh', 'node'].map(toolOf), ['claude', 'codex', 'opencode', 'antigravity', 'copilot', 'cursor', '', '']);
+  assert.deepEqual(['claude.exe', 'codex', 'opencode', 'antigravity', 'copilot', 'grok', 'agent-host-2.0.', 'zsh', 'node'].map(toolOf), ['claude', 'codex', 'opencode', 'antigravity', 'copilot', 'grok', 'grok', '', '']);
   assert.equal(windowName({ name: 'opencode', title: 'OC | fix the bug' }), 'fix the bug');
   assert.equal(windowName({ name: 'opencode', title: 'OpenCode' }), 'opencode');
-});
-
-test('cursorTerminals finds the Cursor tool in front, however it was installed', () => {
-  const ps = [
-    'ttys001  S+   /opt/homebrew/bin/cursor-agent --use-system-ca /opt/homebrew/Caskroom/cursor-cli/1/dist-package/index.js',
-    'pts/2    Sl+  /home/me/.local/bin/agent /home/me/.local/share/cursor-agent/versions/1/index.js',
-    'ttys003  T    /opt/homebrew/bin/cursor-agent /opt/homebrew/Caskroom/cursor-cli/1/dist-package/index.js',
-    'ttys004  S+   node server.js',
-    'ttys005  S+   vim cursor-agent.md',
-  ].join('\n');
-  assert.deepEqual([...cursorTerminals(ps)], ['ttys001', 'pts/2']);
-  assert.equal(windowName({ name: 'cursor-agent', title: 'my-mac' }), 'cursor');
 });
 
 test('codexState reads Codex progress from its terminal title', () => {

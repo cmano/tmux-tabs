@@ -125,12 +125,27 @@ export function parseSaved(text: string): SavedLayout | undefined {
 const CLAUDE_MARK = /^[\u00b7\u2722\u2733\u2736\u273b\u273d\u2800-\u28ff]\s+/;
 
 /**
- * The text of a tab. A Claude session's name wins over the tmux window name. Other pane titles
+ * The session name in a Codex title, "name | project". While working it starts with a spinner, and
+ * while waiting with "Action Required". Before the session has a name the title is just the project.
+ */
+function codexSession(title: string): string {
+  const rest = title.replace(/^(?:[\u2800-\u28ff]\s+|\[ [!.] \] Action Required(?: \| )?)/, '');
+  return rest.slice(0, Math.max(rest.lastIndexOf(' | '), 0)).trim();
+}
+
+/**
+ * The text of a tab. A session name wins over the tmux window name. Other pane titles
  * are ignored, because shells change them often. The mark is dropped so a spinner does not rename the tab.
  */
 export function windowName(w: { name: string; title: string; custom?: string; command?: string }): string {
+  if (w.custom) {
+    return w.custom;
+  }
+  if (toolOf(w.command ?? '') === 'codex') {
+    return codexSession(w.title) || w.name; // its spinner looks like Claude's, so it is read first
+  }
   const session = /^OC \| (.+)$/.exec(w.title)?.[1].trim();
-  return w.custom || session || (toolOf(w.command ?? '') !== 'codex' && CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || w.name;
+  return session || (CLAUDE_MARK.test(w.title) ? w.title.replace(CLAUDE_MARK, '').trim() : '') || w.name;
 }
 
 /** An invisible character. Tabs are found by their text, so two with the same name must still differ. */

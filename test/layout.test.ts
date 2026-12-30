@@ -86,8 +86,13 @@ test('windowName uses a Claude session name, and the window name otherwise', () 
   assert.equal(windowName(w('')), 'zsh');
 });
 
-test('windowName ignores the spinner in a Codex title, so its tab keeps one name', () => {
-  assert.equal(windowName({ name: 'codex', command: 'codex', title: '\u2819 sleep for 5 s | me' }), 'codex');
+test('windowName uses a Codex session name, the same while working, waiting and idle', () => {
+  const w = (title: string) => ({ name: 'codex', command: 'codex', title });
+  assert.equal(windowName(w('fix the bug | me')), 'fix the bug');
+  assert.equal(windowName(w('\u2819 fix the bug | me')), 'fix the bug');
+  assert.equal(windowName(w('[ ! ] Action Required | fix the bug | me')), 'fix the bug');
+  assert.equal(windowName(w('\u2819 me')), 'codex');
+  assert.equal(windowName(w('me')), 'codex');
 });
 
 test('uniqueLabel keeps duplicates looking the same but different', () => {

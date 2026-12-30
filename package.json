@@ -2,7 +2,7 @@
   "name": "tmux-tabs",
   "displayName": "tmux Tabs",
   "description": "Run tmux windows as VS Code editor tabs: panes, tabs, and sessions that keep running when you detach.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "license": "MIT",
   "private": true,

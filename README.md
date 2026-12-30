@@ -11,7 +11,8 @@ you close the window, reload, or go home.
   with ⌘\. Double-click a tab to widen its pane, and again to even them out.
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
 - **Saved layout.** Your tabs return to their panes, in order, when you reload or attach again.
-- **AI tool tabs.** Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity get their own icon and name.
+- **AI tool tabs.** Claude Code, Codex, Copilot, Grok Build, OpenCode and Antigravity get their own icon,
+  and the tab shows the session's name (`/rename` in the tool changes it).
 - **Status badges** (optional): working, waiting for you, or done.
 
 ## Requirements
@@ -169,6 +170,9 @@ Restart Copilot sessions that were already open.
 
 Grok reads Claude Code's hooks too, so if you added those there is nothing more to do. If you don't
 use Claude Code, put the same JSON in `~/.grok/hooks/tmux-tabs.json`.
+
+- Working and done are tested. `!` should appear when Grok asks permission, but that hasn't been confirmed.
+- Grok may say "Hooks loaded with errors" if your Claude hooks use `async`. It runs them anyway.
 
 ### Antigravity
 

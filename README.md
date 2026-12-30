@@ -11,7 +11,7 @@ you close the window, reload, or go home.
 - **A side panel** listing every tmux session and window. Click to open, attach, rename or kill.
 - **Saved layout.** Attach again and your tabs return to their panes, in order.
 - **AI tool tabs.** Claude Code, Codex, OpenCode and Antigravity get their own icon and name.
-- **Claude Code badges** (optional): working, waiting for you, or done.
+- **Status badges** (optional): working, waiting for you, or done.
 
 ## Requirements
 
@@ -87,15 +87,18 @@ tmux keeps running on your main machine, and you connect to it with VS Code's Re
 
 The main machine must stay awake. A sleeping or lid-closed laptop pauses your work.
 
-## Claude Code badges (optional)
+## Badges (optional)
 
-Claude Code reports its state through hooks. From a clone of this repo:
+Tabs can show `●` working, `!` waiting for you and `✓` done. Each tool reports this through its own
+hooks. From a clone of this repo, first copy the script they all use:
 
 ```sh
 mkdir -p ~/.tmuxtabs && cp hooks/claude-state.sh ~/.tmuxtabs/
 ```
 
-Then add these to `~/.claude/settings.json`, keeping any hooks you already have:
+### Claude Code
+
+Add these to `~/.claude/settings.json`, keeping any hooks you already have:
 
 ```json
 {
@@ -109,8 +112,30 @@ Then add these to `~/.claude/settings.json`, keeping any hooks you already have:
 }
 ```
 
-Tabs then show `●` working, `!` waiting for you, `✓` done. Restart Claude sessions that were
-already open.
+Restart Claude sessions that were already open.
+
+### Codex
+
+Copy `hooks/codex-hooks.json` to `~/.codex/hooks.json` (merge it if you already have one). Then run
+`/hooks` in Codex and trust the new hooks. Codex skips them until you do.
+
+### Antigravity
+
+Copy `hooks/antigravity-hooks.json` to `~/.gemini/config/hooks.json` (merge it if you already have
+one). `!` appears only when the agent asks you a question, because Antigravity has no hook for its
+permission prompts.
+
+### OpenCode (version 2)
+
+```sh
+mkdir -p ~/.config/opencode/tmux-tabs-status && cp hooks/opencode/tui.ts ~/.config/opencode/tmux-tabs-status/
+```
+
+Then add the folder to `~/.config/opencode/cli.json`:
+
+```json
+{ "plugins": ["./tmux-tabs-status"] }
+```
 
 ## Development
 

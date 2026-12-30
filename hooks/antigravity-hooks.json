@@ -1,0 +1,44 @@
+{
+  "tmux-tabs": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh clear json"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh working json"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.tmuxtabs/claude-state.sh waiting json"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.tmuxtabs/claude-state.sh working json"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "~/.tmuxtabs/claude-state.sh done stop"
+      }
+    ]
+  }
+}

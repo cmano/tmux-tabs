@@ -14,7 +14,6 @@ import {
   parseSaved,
   resolveWindow,
   toEditorLayout,
-  isClaude,
   toolOf,
   uniqueLabel,
   windowName,
@@ -173,7 +172,7 @@ const badges: vscode.FileDecorationProvider = {
 async function updateStates(tmux: Tmux, windows: TmuxWindow[]): Promise<void> {
   let changed = false;
   for (const w of windows) {
-    let state = isClaude(w.command) || w.panes > 1 ? (w.state ?? '') : '';
+    let state = toolOf(w.command) !== '' || w.panes > 1 ? (w.state ?? '') : '';
     const tab = tabs.get(w.id);
     const front = vscode.window.tabGroups.activeTabGroup.activeTab?.label;
     if (state === 'done' && tab && vscode.window.state.focused && front === tab.label) {
@@ -718,7 +717,7 @@ class SessionTree implements vscode.TreeDataProvider<Node> {
       const item = new vscode.TreeItem(windowName(w));
       item.id = `window:${node.session}:${w.id}`;
       item.iconPath = tabIcon(toolOf(w.command)) as vscode.TreeItem['iconPath'];
-      const doing = isClaude(w.command) || w.panes > 1 ? MARKS[w.state ?? '']?.[2] : undefined;
+      const doing = toolOf(w.command) !== '' || w.panes > 1 ? MARKS[w.state ?? '']?.[2] : undefined;
       item.description = [node.session === session && !tabs.has(w.id) ? 'closed' : '', doing ?? ''].filter(Boolean).join(', ') || undefined;
       item.contextValue = 'window';
       item.command = { command: 'tmuxtabs.showWindow', title: 'Show', arguments: [w.id, node.session] };

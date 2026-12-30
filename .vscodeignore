@@ -1,0 +1,7 @@
+# Ship only what the extension runs.
+**
+!package.json
+!README.md
+!out/src/**/*.js
+!media/**
+!hooks/**

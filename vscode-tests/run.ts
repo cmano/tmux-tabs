@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
 
@@ -18,8 +19,8 @@ async function runSuite(file: string, vscodeExecutablePath: string): Promise<voi
     vscodeExecutablePath,
     extensionDevelopmentPath: root,
     extensionTestsPath: path.join(__dirname, 'index'),
-    // Short folder names: a socket goes in there, and its path has a length limit.
-    launchArgs: [workspace, '--disable-extensions', `--user-data-dir=${path.join(root, '.vscode-test', `u-${name}`)}`],
+    // In the temp folder: a socket goes in there, and from a worktree the project's own path is over its length limit.
+    launchArgs: [workspace, '--disable-extensions', `--user-data-dir=${fs.mkdtempSync(path.join(os.tmpdir(), 'tt-'))}`],
     extensionTestsEnv: {
       TMUXTABS_SOCKET: `tmuxtabs-vstest-${name}-${process.pid}`,
       TMUXTABS_STATE_DIR: stateDir,
